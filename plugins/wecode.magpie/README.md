@@ -6,9 +6,9 @@
 
 ## 连接和授权
 
-1. 在 Magpie 中添加或登录要使用的上游。在 WeCode 中启用插件并绑定已批准的 **Magpie 网关连接**。不要把另一个模型平台的上游登录凭据给 WeCode。插件不会扫描账号、钥匙串或配置文件。
+1. 在 Magpie 中添加或登录要使用的上游。在 WeCode 中启用插件。已有获准网关连接时，在 Web 插件页选择「关联已有模型连接」，无需重新输入凭据。首次添加时，在终端使用 `wecode setup --provider-plugin wecode.magpie`，按本机提示批准实际网关连接；尚未配置插件存储时追加 `--plugin-selection INSTANCES_DB PACKAGE_STORE`。不需要逐个输入模型 ID。不要把另一个模型平台的上游登录凭据给 WeCode。插件不会扫描账号、钥匙串或配置文件。
 2. 本机回环：WeCode 批准具体服务地址和协议后，插件按 Magpie 的[公开第三方应用合同](https://usemagpie.ai/docs/integrate)确认服务身份，读取该服务的当前模型目录。以公开客户端标识访问，不读取密钥，不跟随跳转，不使用系统代理或自动尝试其他端口。Magpie 未启动或不是预期服务时，不发布虚假候选。
-3. 远程：由宿主使用**该连接自己的网关键**获取完整、受限的目录；密钥不传给插件。宿主未取得完整列表时不推断为空，也不自行尝试匿名读取。授权需在宿主已有受保护的凭据入口完成，账号鉴权仍由 Magpie 管理。有关远程 key 的取得、限制及撤销，见[官方远程连接指南](https://usemagpie.ai/docs/remote)。
+3. 远程：由宿主使用**该连接自己的网关键**获取完整、受限的目录；密钥不传给插件。宿主未取得完整列表时不推断为空，也不自行尝试匿名读取。授权需在宿主本机的受保护凭据入口完成，账号鉴权仍由 Magpie 管理。有关远程 key 的取得、限制及撤销，见[官方远程连接指南](https://usemagpie.ai/docs/remote)。
 4. 同步成功后，在 WeCode 原有模型选择器中使用供应商返回的原始 ID。更改默认、摘要或备用模型要走宿主原有操作；安装插件本身不改这些设置。已有受限目录时，本机无密钥的额外元数据调用只能在其范围内补充能力，不能扩大模型集合。
 
 目录提供的窗口、最大输出、输入模态和工具支持按每个模型读取；不从模型名猜测。Magpie 支持流式协议，但此版本的真实目录不提供逐模型流式标记，所以该字段是“未知”，不是“禁止”。只得到远程 ID 时，插件不编造任何元数据；现有 API 只允许在 OpenAI Chat 返回这样的非空远程目录。其他协议若没有其必需的逐模型输出额度，明确不可用。带供应商前缀的 ID 不能当成 Gemini 原生 URL 的单段模型名。该边界不改变任何已派发请求或原有手工配置。
@@ -49,4 +49,4 @@ python3 tests/test_package.py --package PACKAGE_ROOT -v
 python3 tests/test_managed.py --wecode-app /path/to/wecode-app --package PACKAGE_ROOT
 ```
 
-最后一条只在临时受管库做真实安装与生命周期验证；可加 `--previous PREVIOUS_PACKAGE_ROOT` 测已安装旧版本 → 新版本 → 回退 → 重新启用。普通用户界面与真实模型任务是独立的宿主端验收，不由合成 HTTP、直接运行插件或 package verify 代替。
+最后一条只在临时受管库做真实安装与生命周期验证；可加 `--previous PREVIOUS_PACKAGE_ROOT` 测已安装旧版本 → 新版本 → 回退 → 重新启用。普通用户界面与真实模型任务是独立的宿主端验收，不由合成 HTTP、直接运行插件或 package verify 代替。真实多轮工具、图片和冷接续的证据记在 [WeCode 集成验收](https://github.com/TheShy715/wecode/blob/93631264ba5197a8060ebe4b80f8a6b9e4b7df10/docs/implementation/model-provider-plugins.md#integrated-evidence)。
