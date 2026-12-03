@@ -6,7 +6,7 @@ WeCode 的独立插件源码与发行协作仓库。主程序与通用扩展合�
 
 | 插件 | 类型 | 状态 |
 | --- | --- | --- |
-| [Magpie](plugins/wecode.magpie/README.md) | 模型供应商 | [0.1.1 · macOS Apple Silicon](https://github.com/TheShy715/wecode-plugins/releases/tag/wecode.magpie-v0.1.1)；已验证受管安装、真实模型发现及会话接续 |
+| [Magpie](plugins/wecode.magpie/README.md) | 模型供应商 | [0.1.2 · macOS Apple Silicon](https://github.com/TheShy715/wecode-plugins/releases/tag/wecode.magpie-v0.1.2)；支持本机一键发现；已验证受管安装、实际模型发现及会话接续 |
 
 [官方插件清单](catalog.json)按精确版本、宿主能力和目标平台列出可下载制品。源码目录不是安装包，本仓库也不是插件市场。
 
