@@ -1,0 +1,16 @@
+{
+  "format": 1,
+  "candidates": [
+    {
+      "id": "local-default",
+      "base_url": "http://127.0.0.1:3425/v1",
+      "protocol": "openai-chat",
+      "authentication": "none",
+      "probe": {
+        "path": "/api/hello",
+        "response_field": "name",
+        "equals": "magpie"
+      }
+    }
+  ]
+}

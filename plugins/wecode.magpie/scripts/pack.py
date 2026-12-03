@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build one local native candidate, then stage only the executable and manifest."""
+"""Build a local native candidate; stage the executable and explicit package resources."""
 import argparse
 import hashlib
 import json
@@ -38,7 +38,8 @@ def stage(out):
             raise SystemExit("cargo build failed")
     if not binary or not binary.is_file():
         raise SystemExit("expected native binary not found")
-    manifest = json.loads((ROOT / "package/plugin.json").read_bytes())
+    resources = ROOT / "package"
+    manifest = json.loads((resources / "plugin.json").read_bytes())
     packages = json.loads(subprocess.check_output(
         ["cargo","metadata","--locked","--filter-platform",triple,"--format-version=1"],cwd=ROOT))["packages"]
     own = next(p for p in packages if Path(p["manifest_path"]).resolve() == ROOT / "Cargo.toml")
@@ -60,6 +61,7 @@ def stage(out):
         entry.chmod(0o755)
         (folder / "THIRD-PARTY-NOTICES.txt").write_bytes(render(packages,own["name"]).encode())
         (folder / "plugin.json").write_bytes((json.dumps(manifest, indent=2)+"\n").encode())
+        shutil.copyfile(resources / "provider-discovery.json", folder / "provider-discovery.json")
         archive = tmp / (name + ".zip")
         with zipfile.ZipFile(archive, "x", compression=zipfile.ZIP_DEFLATED) as z:
             for path in sorted(folder.iterdir()):

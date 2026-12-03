@@ -85,13 +85,27 @@ class Package(unittest.TestCase):
         archive=root/name
         self.assertEqual(hashlib.sha256(archive.read_bytes()).hexdigest(),sha)
         with zipfile.ZipFile(archive) as z:
-            self.assertEqual(sorted(z.namelist()),sorted(["plugin.json",manifest["entry"],"THIRD-PARTY-NOTICES.txt"]))
+            self.assertEqual(set(z.namelist()), {"plugin.json", manifest["entry"], "THIRD-PARTY-NOTICES.txt", "provider-discovery.json"})
             for path in z.namelist():self.assertEqual(z.read(path),(PACKAGE/path).read_bytes())
             self.assertTrue(z.getinfo(manifest["entry"]).external_attr >> 16 & 0o111)
             notices=z.read("THIRD-PARTY-NOTICES.txt").decode()
             self.assertIn("reqwest ",notices)
             self.assertIn("serde_json ",notices)
             self.assertNotIn(str(Path.home()),notices)
+
+    def test_local_discovery_is_only_the_documented_literal_loopback_candidate(self):
+        # The host owns the probe. The package contributes a bounded endpoint
+        # and identity assertion, not a script, URL supplied by a task, or a key.
+        self.assertEqual(json.loads((PACKAGE / "provider-discovery.json").read_bytes()), {
+            "format": 1,
+            "candidates": [{
+                "id": "local-default",
+                "base_url": "http://127.0.0.1:3425/v1",
+                "protocol": "openai-chat",
+                "authentication": "none",
+                "probe": {"path": "/api/hello", "response_field": "name", "equals": "magpie"},
+            }],
+        })
 
     def test_native_catalog_and_handshake(self):
         init={"kind":"initialize","provider":PROVIDER,"package_version":VERSION}
