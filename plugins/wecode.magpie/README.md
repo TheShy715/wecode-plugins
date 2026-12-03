@@ -2,7 +2,11 @@
 
 把用户已经在 Magpie 打开的模型加入 WeCode 的模型目录。它是**目录插件，不是推理代理**：WeCode 直接调用用户批准的 Magpie 网关。插件不会接收会话、工具调用或图片，不参与生成，目录报文的大小上限不限制模型上下文。
 
-候选版本 **0.1.1**，稳定包 ID `wecode.magpie`，服务 `model.provider.wecode.magpie`，API 1。此仓库没有公开发布 ZIP。使用支持[模型供应商目录 API 1](https://github.com/TheShy715/wecode/blob/279fde237ab07325d2dc5d665f50d504fc4675af/docs/plugins/model-providers.md)的 WeCode；旧宿主即便能安装该包，也不等于能将模型加入普通会话。已验证范围见[本机验收](validation/macos.md)。
+版本 **0.1.1**，稳定包 ID `wecode.magpie`，服务 `model.provider.wecode.magpie`，API 1。使用支持[模型供应商目录 API 1](https://github.com/TheShy715/wecode/blob/279fde237ab07325d2dc5d665f50d504fc4675af/docs/plugins/model-providers.md)的 WeCode；旧宿主即便能安装该包，也不等于能将模型加入普通会话。已验证范围见[本机验收](validation/macos.md)。
+
+## 下载发行版
+
+[Magpie 0.1.1](https://github.com/TheShy715/wecode-plugins/releases/tag/wecode.magpie-v0.1.1) 提供 macOS Apple Silicon（arm64）安装包与 `SHA256SUMS`，没有 Windows、Linux 或 Intel Mac 安装包。将两个文件下载到同一目录，运行 `shasum -a 256 -c SHA256SUMS`。校验通过后解压，将含 `plugin.json` 的目录作为下文的 `PACKAGE_ROOT` 进行受管安装。
 
 ## 连接和授权
 
