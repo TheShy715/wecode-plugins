@@ -9,10 +9,10 @@
    ```sh
    wecode plugins install magpie
    ```
-3. 复用已有获准的 Magpie 网关连接；若第一次使用，按本机连接提示操作。不用手填模型 ID，也不要把上游账号的密码或密钥发到聊天里。
-4. 在 WeCode 原有的 TUI 或 Web 模型选择器里选择 Magpie 返回的模型即可聊天。启用不会自动把它设为默认模型，也不会移除其他供应商。
+3. 复用已有获准的 Magpie 网关连接；若第一次使用，在 `/plugins` 选择 Magpie 的「连接」，即可发现本机服务并同步模型。不用手填模型 ID，也不要把上游账号的密码或密钥发到聊天里。
+4. 在 WeCode 原有的 TUI `/model` 或 Web 模型选择器里选择 Magpie 返回的模型即可聊天。启用不会自动把它设为默认模型，也不会移除其他供应商。
 
-[公开安装包 0.1.1](https://github.com/TheShy715/wecode-plugins/releases/tag/wecode.magpie-v0.1.1) 只提供 macOS arm64，不提供 Intel Mac、Windows 或 Linux 二进制。宿主须支持[模型供应商目录 API 1](https://github.com/TheShy715/wecode/blob/ef83187e1b2170bb91b06d1511a6c14c8e0b50a1/docs/plugins/model-providers.md)；插件发布不等于旧版 WeCode 有了 `plugins` 命令。需要手工安装或从源码构建时，见[维护者说明](MAINTAINING.md)。本机服务发现需支持该能力的宿主和 0.1.2 或更新的插件；0.1.2 尚未公开发布。
+[公开安装包 0.1.2](https://github.com/TheShy715/wecode-plugins/releases/tag/wecode.magpie-v0.1.2) 只提供 macOS arm64，不提供 Intel Mac、Windows 或 Linux 二进制。宿主须支持[模型供应商目录 API 1](https://github.com/TheShy715/wecode/blob/ef83187e1b2170bb91b06d1511a6c14c8e0b50a1/docs/plugins/model-providers.md)；插件发布不等于旧版 WeCode 有了 `plugins` 命令。需要手工安装或从源码构建时，见[维护者说明](MAINTAINING.md)。本机服务发现需支持该能力的宿主和 0.1.2 或更新的插件。已装 0.1.1 时可从 `/plugins` 更新，或运行 `wecode plugins update magpie`。
 
 ## 连接与可用能力
 
