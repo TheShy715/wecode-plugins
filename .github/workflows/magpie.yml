@@ -1,0 +1,20 @@
+name: Magpie package
+on:
+  push:
+    paths: ['plugins/wecode.magpie/**', '.github/workflows/magpie.yml']
+  pull_request:
+    paths: ['plugins/wecode.magpie/**', '.github/workflows/magpie.yml']
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: plugins/wecode.magpie
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings
+      - run: |
+          pkg="$(python3 scripts/pack.py)"
+          python3 tests/test_package.py --package "$pkg" -v

@@ -1,0 +1,8 @@
+{
+  "format": 1,
+  "id": "wecode.magpie",
+  "version": "0.1.1",
+  "entry": "wecode-magpie",
+  "provides": [{"name": "model.provider.wecode.magpie", "api_major": 1}],
+  "requires": []
+}
