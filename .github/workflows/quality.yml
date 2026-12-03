@@ -1,12 +1,16 @@
-name: Marketplace source quality
+name: Plugin repository quality
 on:
   push:
   pull_request:
 permissions:
   contents: read
 jobs:
-  source:
+  legacy-source:
+    # Historical regression only; not a current-host compatibility gate.
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: legacy
     steps:
       - uses: actions/checkout@v4
         with:
