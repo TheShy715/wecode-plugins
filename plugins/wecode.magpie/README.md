@@ -4,7 +4,13 @@
 
 版本 **0.1.1**，稳定包 ID `wecode.magpie`，服务 `model.provider.wecode.magpie`，API 1。使用支持[模型供应商目录 API 1](https://github.com/TheShy715/wecode/blob/279fde237ab07325d2dc5d665f50d504fc4675af/docs/plugins/model-providers.md)的 WeCode；旧宿主即便能安装该包，也不等于能将模型加入普通会话。已验证范围见[本机验收](validation/macos.md)。
 
-## 下载发行版
+## 普通用户安装
+
+使用具有官方插件分发入口的 WeCode，在终端输入 `wecode plugins`，搜索 Magpie、选择安装并启用；也可直接运行 `wecode plugins install magpie`。本版只发布 Apple Silicon Mac 安装包。安装后打开 Magpie，按提示连接；账号可用模型同步后，即可在 WeCode 原有模型选择器里选择，无须逐个配置。安装不应改变已有默认模型。
+
+旧版 WeCode 没有 `plugins` 命令；清单上线不等同于新版主程序已经发行。以下为手工安装和作者验收说明。
+
+### 手工下载发行版
 
 [Magpie 0.1.1](https://github.com/TheShy715/wecode-plugins/releases/tag/wecode.magpie-v0.1.1) 提供 macOS Apple Silicon（arm64）安装包与 `SHA256SUMS`，没有 Windows、Linux 或 Intel Mac 安装包。将两个文件下载到同一目录，运行 `shasum -a 256 -c SHA256SUMS`。校验通过后解压，将含 `plugin.json` 的目录作为下文的 `PACKAGE_ROOT` 进行受管安装。
 

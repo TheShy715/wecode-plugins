@@ -1,0 +1,23 @@
+{
+  "format": 1,
+  "plugins": [
+    {
+      "id": "wecode.magpie",
+      "name": "Magpie",
+      "description": "把 Magpie 中已授权的模型加入 WeCode 的模型选择器。",
+      "category": "model-provider",
+      "aliases": ["magpie"],
+      "version": "0.1.1",
+      "requires": ["model-provider.catalog.v1"],
+      "assets": [
+        {
+          "os": "macos",
+          "arch": "aarch64",
+          "url": "https://github.com/TheShy715/wecode-plugins/releases/download/wecode.magpie-v0.1.1/wecode.magpie-0.1.1-aarch64-apple-darwin.zip",
+          "size": 938690,
+          "sha256": "336565752fea25ffaa769605808979bec79f8410c6e7f6e086849a9fe9ee696f"
+        }
+      ]
+    }
+  ]
+}

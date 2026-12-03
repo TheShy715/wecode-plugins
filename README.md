@@ -8,12 +8,15 @@ WeCode 的独立插件源码与发行协作仓库。主程序与通用扩展合�
 | --- | --- | --- |
 | [Magpie](plugins/wecode.magpie/README.md) | 模型供应商 | [0.1.1 · macOS Apple Silicon](https://github.com/TheShy715/wecode-plugins/releases/tag/wecode.magpie-v0.1.1)；已验证受管安装、真实模型发现及会话接续 |
 
-发布页提供安装包和校验文件。源码目录不是安装包，本仓库也不是 WeCode 的远程插件市场。
+[官方插件清单](catalog.json)按精确版本、宿主能力和目标平台列出可下载制品。源码目录不是安装包，本仓库也不是插件市场。
+
+支持官方分发入口的 WeCode 开发版：运行 `wecode plugins` 搜索、选择并安装；也可用 `wecode plugins install magpie` 直接安装并启用。宿主旧发行版不会因清单上线而自动得到这条命令。仅需手工安装时，见[Magpie 说明](plugins/wecode.magpie/README.md#手工下载发行版)。
 
 ## 仓库结构
 
 ```text
 wecode-plugins/
+├── catalog.json              # 官方发行清单，指向已发布的实际资产
 ├── plugins/                  # 当前宿主合同的插件，一插件一目录
 │   └── wecode.magpie/        # 首个模型供应商插件（独立实现）
 ├── docs/
@@ -28,7 +31,7 @@ wecode-plugins/
 
 开发者先阅读对应宿主版本的[公开插件文档](https://github.com/TheShy715/wecode/blob/c721ad54593d54708c190c3c04b1ad625c456856/docs/plugins/README.md)、[包与实例](https://github.com/TheShy715/wecode/blob/c721ad54593d54708c190c3c04b1ad625c456856/docs/plugins/packages.md)、[进程服务合同](https://github.com/TheShy715/wecode/blob/c721ad54593d54708c190c3c04b1ad625c456856/docs/plugins/services.md)及[模型策略](https://github.com/TheShy715/wecode/blob/c721ad54593d54708c190c3c04b1ad625c456856/docs/plugins/strategies.md)。使用兼容的宿主和目标平台构建实际包根，再走宿主已有的安装、启用及验证路径。安装不负责编译源码。
 
-开发者可按 [Magpie 构建说明](plugins/wecode.magpie/README.md#从源码构建候选)生成本平台的受管包。不提供远程一键安装；其他平台未提供预编译安装包。
+开发者可按 [Magpie 构建说明](plugins/wecode.magpie/README.md#从源码构建候选)生成本平台的受管包。构建本地包不会自动登记为公开制品。
 
 ## 贡献
 
