@@ -23,8 +23,8 @@ from installed import (
 
 
 class Tui:
-    def __init__(self, root, launcher, profile, env):
-        self.args = ["tmux", "-S", str(root / "tty.sock"), "-f", "/dev/null"]
+    def __init__(self, root, launcher, profile, env, socket_name="tty.sock"):
+        self.args = ["tmux", "-S", str(root / socket_name), "-f", "/dev/null"]
         line = shlex.join(["env", "-i", *(f"{k}={v}" for k, v in env.items()),
                            str(launcher), "--profile", str(profile)])
         self.mux("new-session", "-d", "-x", "120", "-y", "36", "-s", "fixture",
@@ -104,6 +104,111 @@ async def config(tui, root, bot, peer):
     write(item, state)
 
 
+async def open_plugins(tui):
+    tui.text("/plugins")
+    await tui.select("wecode.wecom-bot")
+    candidate = await tui.wait(("添加机器人", "管理连接"))
+    if "添加机器人" not in candidate:
+        await tui.select("管理连接")
+
+
+async def queue_in_original_chat(root, screen, launcher, profile, env, base, model, bots):
+    # Keep a second ordinary TUI on the same App (not a copied profile).
+    await screen.select(label(bots[0].bot))
+    await screen.select("私聊")
+    await screen.wait("Stock: 13/3")
+    observer = Tui(root, launcher, profile, env, "observer.sock")
+    try:
+        await observer.wait("Ctrl+J")
+        await open_plugins(observer)
+        await observer.select(label(bots[0].bot))
+        await observer.select("私聊")
+        await observer.wait("Stock: 13/3")
+
+        a, b = bots
+        thread_id = next(item["threadId"] for item in api(base, "/api/ag-ui/chats/a2a")["chats"]
+                         if item["title"] == CALC)
+        history_path = f"/api/ag-ui/chats/a2a/{thread_id}"
+
+        async def hold(delivery):
+            model.entered.clear()
+            model.release.clear()
+            previous = len(model.requests)
+            await a.emit(delivery, WAIT)
+            await a.wait(model.entered.is_set, f"active model {delivery}")
+            original = api(base, history_path)
+            assert original["runningHere"] and len(model.requests) == previous + 1
+            await screen.wait(WAIT)
+            return previous + 1, original["runId"], f"{history_path}/tasks/{original['runId']}/local-queue"
+
+        async def end(delivery):
+            model.release.set()
+            end_frames = lambda: [frame["stream"] for frame in a.posts.get("req-" + delivery, ())
+                                  if frame.get("stream", {}).get("finish") is True]
+            await a.wait(lambda: any(frame["content"] == "late result" for frame in end_frames()),
+                         f"original final response to {delivery}")
+
+        async def queue(path, calls):
+            await screen.wait("续问选项")
+            screen.keys("Enter")
+            await screen.wait("任务结束后仅在本机续问")
+            assert api(base, path) is None and len(model.requests) == calls
+            screen.keys("y")
+            await screen.wait("已排队")
+            await observer.wait("已排队")
+            value = api(base, path)
+            assert value["state"] == "waiting" and value["taskId"] is None
+            assert len(model.requests) == calls
+            return value["messageId"]
+
+        calls, canceled_predecessor, path = await hold("queue-cancel")
+        screen.keys("-l", FOLLOW)
+        canceled = await queue(path, calls)
+        observer.keys("Tab")
+        await observer.wait("撤销排队不会停止原任务")
+        observer.keys("y")
+        await observer.wait("已撤销排队")
+        await screen.wait("已撤销排队")
+        assert api(base, path) == {"messageId":canceled,"state":"canceled","taskId":None}
+        state = api(base, history_path)
+        assert state["runId"] == canceled_predecessor and state["runningHere"]
+        assert FOLLOW in screen.screen() and FOLLOW not in observer.screen()
+        await end("queue-cancel")
+        assert len(model.requests) == calls and not any(
+            entry["id"] == canceled for entry in api(base, history_path)["entries"])
+        assert b.active is not None and "Room task complete." in (await b.result("identical"))["stream"]["content"]
+
+        calls, predecessor, path = await hold("queue-after")
+        # The original text was not sent or destroyed on cancellation.
+        assert FOLLOW in screen.screen()
+        submitted = await queue(path, calls)
+        assert submitted != canceled
+        await end("queue-after")
+        await screen.wait("Corrected heading; earlier reconciliation retained.")
+        await observer.wait("Corrected heading; earlier reconciliation retained.")
+        await a.wait(lambda: api(base, path)["state"] == "submitted", "final local-only receipt")
+        v = api(base, path)
+        assert v["messageId"] == submitted and v["taskId"] != predecessor
+        thread = api(base, history_path)
+        local = [e for e in thread["entries"] if e["kind"] == "user" and e["id"] == submitted]
+        assert len(local) == 1 and local[0]["source"] == "local"
+        assert local[0]["text"] == FOLLOW and local[0]["terminalRunId"] == v["taskId"] == thread["runId"]
+        assert len(model.requests) == calls + 1
+        assert [request[0] for request in model.requests].count(FOLLOW) == 1
+        payloads = json.dumps([(bot.posts, bot.notices) for bot in bots], ensure_ascii=False)
+        assert FOLLOW not in payloads and "Corrected heading" not in payloads
+        assert "Room task complete." not in screen.screen()
+        return {"both_windows_on_original_session":True,
+                "cross_window_cancel_preserved_original_task_and_draft":True,
+                "explicit_approval_required":True,
+                "canceled_message_never_dispatched":True,
+                "new_local_task_dispatched_once_after_original":True,
+                "local_text_or_reply_sent_to_a_or_b":False,
+                "model_requests":len(model.requests)}
+    finally:
+        observer.close()
+
+
 async def exercise(root, opts):
     model = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Model)
     model.requests = []
@@ -161,13 +266,11 @@ async def exercise(root, opts):
         assert len(model.requests) == 3, model.requests
         assert "Stock: 13/3" not in screen.screen()
         assert json.loads((work/"inventory-result.json").read_text()) == {"stock":13,"records":3}
-        async def plugins():
-            screen.text("/plugins")
-            await screen.select("wecode.wecom-bot")
-            candidate = await screen.wait(("添加机器人", "管理连接"))
-            if "添加机器人" not in candidate:
-                await screen.select("管理连接")
-        await plugins()
+        await open_plugins(screen)
+        queue_evidence = None
+        if opts.local_queue:
+            queue_evidence = await queue_in_original_chat(root, screen, launcher, profile, env, base, model, bots)
+            await open_plugins(screen)
         if opts.native_continuation:
             await screen.select(label(bots[0].bot))
             await screen.select("私聊")
@@ -189,7 +292,7 @@ async def exercise(root, opts):
             assert all(item.get("stream",{}).get("content")!="late result" for item in bots[0].posts["req-waiting"])
             await bots[1].emit("unaffected","/status")
             assert "Room task complete." in (await bots[1].result("unaffected"))["stream"]["content"]
-            await plugins()
+            await open_plugins(screen)
         for bot in bots:
             await screen.select(label(bot.bot))
             await screen.select("停止")
@@ -223,7 +326,8 @@ async def exercise(root, opts):
                 "both_added_in_plugins": True, "both_online":True,
                 "selected_original_native_history":True,"other_bot_history_absent":True,
                 "model_requests":len(model.requests),"real_wecom":False,
-                "native_local_continuation_and_precise_stop":opts.native_continuation}
+                "native_local_continuation_and_precise_stop":opts.native_continuation,
+                "local_queue":queue_evidence}
     finally:
         if screen and not finished:
             # Release fixture keepalive if an assertion interrupts the UI.
@@ -252,7 +356,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fixture-bin", type=Path, required=True)
     parser.add_argument("--launcher", default="wecode")
-    parser.add_argument("--native-continuation", action="store_true")
+    validation = parser.add_mutually_exclusive_group()
+    validation.add_argument("--native-continuation", action="store_true")
+    validation.add_argument("--local-queue", action="store_true", help="test local-only queue across two native TUI windows")
     parser.add_argument("--qr-smoke", action="store_true", help="render official QR without scanning or binding")
     opts = parser.parse_args()
     opts.fixture_bin = opts.fixture_bin.resolve(strict=True)
