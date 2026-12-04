@@ -241,7 +241,7 @@ def run(cmd,env):
     cp=subprocess.run([str(v) for v in cmd],env=env,capture_output=True,text=True,timeout=40)
     if cp.returncode:raise AssertionError(f"fixture command {pathlib.Path(cmd[0]).name} failed: "+(cp.stdout+cp.stderr)[-2400:].replace(DUMMY,"[fixture]"))
     return cp.stdout
-def binary_setup(root,fixture,launcher,model,wsport,env,media=None):
+def binary_setup(root,fixture,launcher,model,wsport,env,media=None,seed=True):
     app=pathlib.Path(json.loads(run([launcher,"plugin-kit"],env))["app"]);assert app.is_file()
     work=root/"work";work.mkdir();(work/"inventory.csv").write_text("bin,count,state\nA,8,active\nB,7,retired\nC,5,active\n")
     tools=root/"tools.json"
@@ -259,6 +259,8 @@ def binary_setup(root,fixture,launcher,model,wsport,env,media=None):
          "plugins":{"instance":"local","instances_db":str(db),"package_store":str(store)},
          "providers":{"fixed":{"base_url":f"http://127.0.0.1:{model.server_port}/v1","protocol":"openai-chat","credential_source":"none","image_input":True,"stream":False,"models":["stock-counter"]}},"default_model":"fixed:stock-counter"})
     profile.chmod(0o600)
+    if not seed:
+        return app,profile,work,seal,f"http://127.0.0.1:{hostport}"
     run([sys.executable,HERE,"--tty",launcher,profile,MEDIA if media else ""],env)
     # This test-only field is not understood by production. For the synthetic account only,
     # set the loopback peer AFTER ordinary no-echo local setup, BEFORE authorization to connect.

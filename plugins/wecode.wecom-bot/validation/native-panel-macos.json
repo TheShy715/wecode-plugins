@@ -1,0 +1,19 @@
+{
+  "host_app_sha256": "7a3cbc203424325c1ca2cefe33e15340b8f1c277924f6ca2d28c9ab637a764e1",
+  "fixture_author_sha256": "3043f594afc457f81b94c0096f208bd6650cecfadde28c941d8aa5711c70d03a",
+  "both_added_in_plugins": true,
+  "both_online": true,
+  "selected_original_native_history": true,
+  "other_bot_history_absent": true,
+  "model_requests": 5,
+  "real_wecom": false,
+  "native_local_continuation_and_precise_stop": true,
+  "platform": "macOS Apple Silicon",
+  "installed_candidate": "dev-9a8a27c2cdbc4a8d",
+  "terminal": "native WeCode binary in isolated tmux PTY, 120x36",
+  "official_qr_render_and_cancel": true,
+  "actual_qr_scanned_or_bound": false,
+  "fixed_model": true,
+  "reproduction": "python3 -B tests/native_panel.py --fixture-bin /path/to/fixture --launcher /path/to/installed/wecode --native-continuation --qr-smoke",
+  "scope": "Two Bot accounts were synthetic and registered privately with the terminal advanced entry. The commercial QR was displayed and cancelled, with no commercial binding or task. Native local continuation only after previous task settled; in-flight Stop tested."
+}
