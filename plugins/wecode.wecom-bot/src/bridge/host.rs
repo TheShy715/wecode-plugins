@@ -280,7 +280,7 @@ fn task(v: &Value, ctx: &str, wanted: Option<&str>) -> Result<Task, Fault> {
             )
         }
         Some("TASK_STATE_WORKING" | "TASK_STATE_SUBMITTED") => {
-            (State::Working, "宿主已受理。".into())
+            (State::Working, super::PROCESSING.into())
         }
         Some("TASK_STATE_INPUT_REQUIRED" | "TASK_STATE_AUTH_REQUIRED") => {
             (State::Working, "任务等待输入或授权，请在本机处理。".into())

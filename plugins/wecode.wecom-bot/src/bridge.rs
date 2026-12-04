@@ -16,6 +16,8 @@ use std::{
 };
 use tokio::sync::Semaphore;
 
+pub(crate) const PROCESSING: &str = "WeCode 正在处理…";
+
 #[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Policy {
@@ -555,10 +557,13 @@ impl Bridge {
             return Ok(Self::reply(&row, &original, replay, s, t.into()));
         }
         if let Some(t) = self.refresh(&original).await? {
-            let text = if row.action == "status" {
-                format!("原任务：{}\n{}", t.id, t.text)
-            } else {
-                t.text
+            let text = match (row.action.as_str(), t.state) {
+                ("status", _) => format!("原任务：{}\n{}", t.id, t.text),
+                // A stop response is a control receipt, not a second copy of the
+                // answer that the user just asked us not to send.
+                ("stop", State::Completed) => "任务已结束；已完成的操作不会回滚。".into(),
+                ("stop", State::Working) => "已请求停止，WeCode 尚未确认。".into(),
+                _ => t.text,
             };
             let mut reply = Self::reply(&row, &original, replay, t.state, text);
             reply.exportable = t.exportable && reply.kind == Action::Export;
@@ -607,6 +612,42 @@ impl Bridge {
         }
         self.db.finish_delivery(&k.event, "refusal", confirmed)
     }
+    pub(crate) fn begin_running_indicator(&self, r: &Reply) -> Result<bool, BridgeError> {
+        if !r.is_running_submission() {
+            return Ok(false);
+        }
+        self.db
+            .begin_running_indicator(&r.event, r.task.as_deref().ok_or(BridgeError::Invalid)?)
+    }
+    pub(crate) fn finish_running_indicator(
+        &self,
+        r: &Reply,
+        delivery: Result<(), crate::wire::SendError>,
+    ) -> Result<(), BridgeError> {
+        use crate::wire::SendError::*;
+        let status = match delivery {
+            Ok(()) => "confirmed",
+            Err(Rejected(_)) => "rejected",
+            Err(Unknown) => "unknown",
+            Err(Invalid | Busy | Offline | Stale) => "not_sent",
+        };
+        self.db.set_delivery_status(&r.event, "stream_open", status)
+    }
+    pub(crate) fn has_running_indicator(&self, r: &Reply) -> Result<bool, BridgeError> {
+        self.db.has_running_indicator(&r.event)
+    }
+    pub(crate) fn begin_stopped_close(&self, r: &Reply) -> Result<bool, BridgeError> {
+        Ok(r.kind == Action::Submit
+            && r.state == State::Completed
+            && self.db.begin_stopped_close(&r.event)?)
+    }
+    pub(crate) fn finish_stopped_close(
+        &self,
+        r: &Reply,
+        confirmed: bool,
+    ) -> Result<(), BridgeError> {
+        self.db.finish_delivery(&r.event, "stop_close", confirmed)
+    }
     /// Claim the wire intent *before* sending. A lost ACK remains claimed after cold restart.
     pub fn begin_delivery(&self, r: &Reply) -> Result<bool, BridgeError> {
         self.db.begin_delivery(&r.event, r.phase())
@@ -628,6 +669,9 @@ impl Bridge {
     }
 }
 impl Reply {
+    pub(crate) fn is_running_submission(&self) -> bool {
+        self.kind == Action::Submit && self.state == State::Working && self.task.is_some()
+    }
     /// UTF-8 reading copy of verified A2A text artifacts only; never claim a generated local file.
     pub fn export_bytes(&self) -> Option<&[u8]> {
         self.exportable.then_some(self.text.as_bytes())

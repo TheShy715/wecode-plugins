@@ -1,0 +1,178 @@
+{
+  "dateUtc": "2026-12-04",
+  "platform": "macOS / Apple Silicon (M1 Pro)",
+  "prerequisite": "Native installed host. Only synthetic local WebSocket, A2A fault peer and fixed model used; no live enterprise tenant or production credentials. An ACK is protocol evidence, not a screenshot of a commercial client.",
+  "productionPackage": {
+    "platform": "aarch64-apple-darwin",
+    "version": "0.1.8",
+    "archiveBytes": 3604035,
+    "archiveSha256": "5d6d7e7de6c360eea7d5d1a95aa1e736ebe180e77991ab36838e9e35c5e55a27",
+    "executableSha256": "6d13c54a3f8e0a44b1db3daa426d1ff892f7d77fad13e3d2db7f2f43e198ca9c",
+    "isolatedInstallSeal": "2c47dd86f9aa88cebd74c7b0b1a68e5faa56d6d6f7781d0c1f4a63d596672a6d",
+    "verification": [
+      {
+        "id": "wecode.wecom-bot",
+        "version": "0.1.8",
+        "valid": true,
+        "error": null
+      }
+    ],
+    "published": false
+  },
+  "installedWorkingReply": {
+    "scope": "installed macOS host + managed fixture plugin; synthetic WebSocket and fixed model",
+    "hostAppSha256": "d869e97c06df587c6ac1632b979639aca9c86195cd00ede2c822eb7f3c70f1f9",
+    "fixtureAuthorSha256": "0672180f2cd6bfb45740a12dc159a08be1db4800df8886e6c864a9c295e0d472",
+    "installedSeal": "9fd83216eafc5aafce6f627b77b2de43a381657f1c96b967cb2184671ace03a2",
+    "firstVisibleWireUpdateMs": 215,
+    "heldModelSeconds": 16,
+    "sameCallbackAndStreamId": true,
+    "wireFinishFlags": [
+      false,
+      true
+    ],
+    "originalModelRequests": 1,
+    "duplicateFrames": 0,
+    "proactiveMessages": 0,
+    "deniedSenderReplies": 0,
+    "realWeCom": false,
+    "realModel": false
+  },
+  "noModel": {
+    "hostAppSha256": "d869e97c06df587c6ac1632b979639aca9c86195cd00ede2c822eb7f3c70f1f9",
+    "fixtureAuthorSha256": "0672180f2cd6bfb45740a12dc159a08be1db4800df8886e6c864a9c295e0d472",
+    "clearMissingDefaultModelReply": true,
+    "definiteRefusalNoTask": true,
+    "conversationUnblocked": true,
+    "modelRequests": 0,
+    "realWeCom": false
+  },
+  "ordinaryRegression": {
+    "model_http_requests": 6,
+    "physical_tool_writes": 1,
+    "verified_artifact": {
+      "stock": 13,
+      "records": 3
+    },
+    "acked_file_bytes": 11,
+    "cold_redelivery_extra_requests": 0,
+    "late_response_delivered": false,
+    "cold_image_exact_receipt": true
+  },
+  "wireFaultControls": [
+    {
+      "mode": "confirmed",
+      "original_tasks": 1,
+      "proactive_messages": 1,
+      "cancel_calls": 0,
+      "socket_generations": 1,
+      "final_receipts": [
+        "confirmed"
+      ]
+    },
+    {
+      "mode": "off",
+      "original_tasks": 1,
+      "proactive_messages": 0,
+      "cancel_calls": 0,
+      "socket_generations": 1,
+      "final_receipts": []
+    },
+    {
+      "mode": "stopped",
+      "original_tasks": 1,
+      "proactive_messages": 0,
+      "cancel_calls": 1,
+      "socket_generations": 1,
+      "final_receipts": []
+    },
+    {
+      "mode": "lost_ack",
+      "original_tasks": 1,
+      "proactive_messages": 1,
+      "cancel_calls": 0,
+      "socket_generations": 2,
+      "final_receipts": [
+        "unknown"
+      ]
+    },
+    {
+      "mode": "open_rejected",
+      "original_tasks": 1,
+      "frames_on_original": 2,
+      "cancel_calls": 0,
+      "socket_generations": 1,
+      "open_receipts": [
+        "rejected"
+      ],
+      "stop_close_receipts": [],
+      "final_receipts": [
+        "confirmed"
+      ]
+    },
+    {
+      "mode": "open_delayed",
+      "original_tasks": 1,
+      "frames_on_original": 2,
+      "cancel_calls": 0,
+      "socket_generations": 1,
+      "open_receipts": [
+        "confirmed"
+      ],
+      "stop_close_receipts": [],
+      "final_receipts": [
+        "confirmed"
+      ]
+    },
+    {
+      "mode": "open_lost",
+      "original_tasks": 1,
+      "frames_on_original": 1,
+      "cancel_calls": 0,
+      "socket_generations": 2,
+      "open_receipts": [
+        "unknown"
+      ],
+      "stop_close_receipts": [],
+      "final_receipts": []
+    },
+    {
+      "mode": "stop_race",
+      "original_tasks": 1,
+      "frames_on_original": 2,
+      "cancel_calls": 1,
+      "socket_generations": 1,
+      "open_receipts": [
+        "confirmed"
+      ],
+      "stop_close_receipts": [
+        "confirmed"
+      ],
+      "final_receipts": []
+    },
+    {
+      "mode": "fast",
+      "original_tasks": 1,
+      "wire_finish_flags": [
+        true
+      ],
+      "socket_generations": 1
+    },
+    {
+      "mode": "redelivery_before_wire",
+      "original_tasks": 1,
+      "wire_finish_flags": [
+        true
+      ],
+      "socket_generations": 2
+    }
+  ],
+  "reproduce": [
+    "cargo test --locked --features fixture",
+    "cargo build --locked --release --features fixture",
+    "python3 -B tests/installed.py --fixture-bin target/release/wecode-wecom-bot --feedback",
+    "python3 -B tests/installed.py --fixture-bin target/release/wecode-wecom-bot --no-model",
+    "python3 -B tests/installed.py --fixture-bin target/release/wecode-wecom-bot --with-png",
+    "python3 -B tests/notifications.py target/release/wecode-wecom-bot"
+  ]
+}

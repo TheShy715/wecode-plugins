@@ -10,14 +10,22 @@ use crate::{
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::{future::Future, io, sync::Arc, time::Duration};
+use std::{
+    collections::HashSet,
+    future::Future,
+    io,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 use tokio::{
     task::JoinSet,
     time::{Instant, interval, sleep},
 };
 
 const MAX_CALLBACKS: usize = 8;
-const REPLY_WAIT: Duration = Duration::from_secs(15);
+// Our local watch budget, not a claim about an enterprise tenant's reply window.
+// Beyond it, close the passive message honestly and keep the existing opt-in notice path.
+const REPLY_WAIT: Duration = Duration::from_secs(120);
 
 #[cfg(feature = "fixture")]
 pub fn serve(state: StateDir, endpoint: Endpoint) -> Result<(), &'static str> {
@@ -98,6 +106,7 @@ pub async fn run(
     let mut notifications = Notifications::new(settings.notify_completion);
     let mut jobs = JoinSet::new();
     let mut control = JoinSet::new();
+    let active_replies = Arc::new(Mutex::new(HashSet::new()));
     let mut refusals = JoinSet::new();
     let mut check_stop = interval(Duration::from_millis(150));
     tokio::pin!(shutdown);
@@ -143,6 +152,10 @@ pub async fn run(
                     Some(Event::Callback { generation, frame }) => {
                         if let Some(callback) = allowed.parse(&wire.0, generation, &frame) {
                             let Callback { target, input, kind } = callback;
+                            // A redelivery can carry a different req_id while the original
+                            // is still opening/closing its bubble. One local writer per Bot
+                            // event; the durable delivery ledger handles later/cold callbacks.
+                            let Some(writer) = CallbackWriter::claim(&active_replies, &input.msgid) else { continue };
                             match kind {
                                 CallbackKind::Text => {
                                     let is_control = Action::parse(&input.text) != Action::Submit;
@@ -156,7 +169,8 @@ pub async fn run(
                                     if let Some(worker) = worker {
                                         // Reserve in wire order before spawning async work.
                                         if target.is_current() && let Ok(ticket) = bridge.prepare(&input) {
-                                            worker.spawn(handle(bridge.clone(), input, target, ticket));
+                                            let job = handle(bridge.clone(), input, target, ticket);
+                                            worker.spawn(async move { let _writer = writer; job.await });
                                         }
                                     } else if refusals.len() < 4 {
                                         queue_refusal(&mut refusals, &bridge, input, target, true, BUSY);
@@ -164,7 +178,8 @@ pub async fn run(
                                 }
                                 CallbackKind::Png(media) if jobs.len() < MAX_CALLBACKS => {
                                     if target.is_current() && let Ok(ticket) = bridge.prepare_png(&input) {
-                                        jobs.spawn(handle_png(bridge.clone(), input, target, ticket, *media, origins.clone()));
+                                        let job = handle_png(bridge.clone(), input, target, ticket, *media, origins.clone());
+                                        jobs.spawn(async move { let _writer = writer; job.await });
                                     }
                                 }
                                 CallbackKind::Png(_) if refusals.len() < 4 => {
@@ -188,6 +203,26 @@ pub async fn run(
     drop(notifications);
     drop(wire);
     result.and_then(|()| state.report(&id, Phase::Offline))
+}
+
+struct CallbackWriter {
+    active: Arc<Mutex<HashSet<String>>>,
+    event: String,
+}
+impl CallbackWriter {
+    fn claim(active: &Arc<Mutex<HashSet<String>>>, event: &str) -> Option<Self> {
+        active.lock().ok()?.insert(event.into()).then(|| Self {
+            active: active.clone(),
+            event: event.into(),
+        })
+    }
+}
+impl Drop for CallbackWriter {
+    fn drop(&mut self) {
+        if let Ok(mut active) = self.active.lock() {
+            active.remove(&self.event);
+        }
+    }
 }
 
 struct StopOnDrop(Wire);
@@ -389,22 +424,51 @@ async fn settle(
     mut reply: Reply,
     image_sha: Option<[u8; 32]>,
 ) -> Option<(Inbound, ReplyTarget, Reply)> {
+    // A redelivery is a read of the original task, not a second reply target.
+    // In particular it must not close an active stream on a different req_id.
+    if !target.is_current() || (reply.replay && bridge.has_running_indicator(&reply).ok()?) {
+        return None;
+    }
     let admitted = reply.clone();
-    let original_event = reply.event.clone();
+    let id = format!("{:x}", Sha256::digest(admitted.event.as_bytes()));
     let until = Instant::now() + REPLY_WAIT;
-    while target.is_current()
-        && reply.state == State::Working
-        && reply.task.is_some()
-        && Instant::now() < until
-    {
-        sleep(Duration::from_millis(750)).await;
-        let reading = if let Some(sha) = &image_sha {
+    let watch = admitted.is_running_submission();
+    let observe = || async {
+        if let Some(sha) = &image_sha {
             bridge.observe_png(&inbound, sha).await
         } else {
             bridge.observe(&inbound).await
-        };
-        if let Ok(observed) = reading {
-            if observed.task != reply.task || observed.event != original_event {
+        }
+    };
+    if watch {
+        // Don't flash a working indicator for an answer that's already available.
+        // A slow read-only status check must not withhold the first visible update.
+        sleep(Duration::from_millis(180)).await;
+        if !target.is_current() {
+            return None;
+        }
+        if let Ok(Ok(current)) = tokio::time::timeout(Duration::from_millis(120), observe()).await
+            && current.task == admitted.task
+            && current.event == admitted.event
+        {
+            reply = current;
+        }
+        if reply.state == State::Working && bridge.begin_running_indicator(&admitted).ok()? {
+            // Serial ACKs on the callback req_id. A rejected indicator cannot consume
+            // the final result or cause a retry; an uncertain socket cannot be reused.
+            let delivery = target.stream(&id, &reply.text, false).await;
+            bridge.finish_running_indicator(&admitted, delivery).ok()?;
+        }
+    }
+    let mut delay = Duration::from_millis(500);
+    while watch && target.is_current() && reply.state == State::Working && Instant::now() < until {
+        sleep(delay.min(until.saturating_duration_since(Instant::now()))).await;
+        if !target.is_current() {
+            return None;
+        }
+        delay = (delay * 2).min(Duration::from_secs(2));
+        if let Ok(observed) = observe().await {
+            if observed.task != admitted.task || observed.event != admitted.event {
                 break;
             }
             reply = observed;
@@ -412,10 +476,22 @@ async fn settle(
             break;
         }
     }
-    if !target.is_current() || bridge.begin_delivery(&reply).ok() != Some(true) {
+    if !target.is_current() {
         return None;
     }
-    let id = format!("{:x}", Sha256::digest(original_event.as_bytes()));
+    if !bridge.begin_delivery(&reply).ok()? {
+        // A durable Stop can beat the host's success. Close the *original*
+        // visible bubble without publishing that suppressed result or claiming
+        // that any completed external operation was undone.
+        if bridge.begin_stopped_close(&reply).ok()? {
+            let confirmed = target
+                .stream(&id, "已收到停止请求，不再发送本条任务的结果。", true)
+                .await
+                .is_ok();
+            let _ = bridge.finish_stopped_close(&reply, confirmed);
+        }
+        return None;
+    }
     if let Some(bytes) = reply.export_bytes() {
         let confirmed =
             match Attachment::from_host_bytes(target.scope(), Kind::File, bytes.to_vec()) {
@@ -428,7 +504,10 @@ async fn settle(
         let _ = bridge.finish_delivery(&reply, confirmed);
         return None;
     }
-    let text = if reply.text.len() <= STREAM_BYTES {
+    let text = if watch && reply.state == State::Working && reply.text == crate::bridge::PROCESSING
+    {
+        "任务仍在 WeCode 中处理，可在原会话发 /status 查看进度。"
+    } else if reply.text.len() <= STREAM_BYTES {
         reply.text.as_str()
     } else {
         "回复超过企微单条限额，请在 WeCode 中按原任务查看完整内容。"
@@ -437,6 +516,6 @@ async fn settle(
     let _ = bridge.finish_delivery(&reply, confirmed);
     // Picture observations use their own original-data identity; for long
     // images the authorized sender can query /status, not a text-only watch.
-    (image_sha.is_none() && confirmed && reply.state == State::Working)
+    (watch && image_sha.is_none() && confirmed && reply.state == State::Working)
         .then_some((inbound, target, admitted))
 }

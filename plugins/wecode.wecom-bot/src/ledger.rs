@@ -341,6 +341,35 @@ impl Ledger {
     pub fn take_stop(&self, key: &str) -> Result<bool> {
         Ok(self.conn()?.execute("UPDATE bot_inbox SET stop=2 WHERE event=?1 AND stop=1 AND state='working' AND task IS NOT NULL",[key])?==1)
     }
+    /// A transient indicator owns a separate durable send. It cannot consume the final
+    /// result or appear after the task stopped, settled, or already produced a reply.
+    pub fn begin_running_indicator(&self, event: &str, task: &str) -> Result<bool> {
+        Ok(self.conn()?.execute(
+            "INSERT INTO bot_delivery(event,phase,status)
+             SELECT event,'stream_open','sending' FROM bot_inbox
+             WHERE event=?1 AND task=?2 AND action='submit' AND state='working' AND stop=0
+               AND NOT EXISTS(SELECT 1 FROM bot_delivery WHERE event=?1)
+             ON CONFLICT(event,phase) DO NOTHING",
+            params![event, task],
+        )? == 1)
+    }
+    pub fn has_running_indicator(&self, event: &str) -> Result<bool> {
+        Ok(self.conn()?.query_row(
+            "SELECT EXISTS(SELECT 1 FROM bot_delivery WHERE event=?1 AND phase='stream_open')",
+            [event],
+            |r| r.get(0),
+        )?)
+    }
+    pub fn begin_stopped_close(&self, event: &str) -> Result<bool> {
+        Ok(self.conn()?.execute(
+            "INSERT INTO bot_delivery(event,phase,status)
+             SELECT event,'stop_close','sending' FROM bot_inbox
+             WHERE event=?1 AND action='submit' AND state='completed' AND stop!=0
+               AND EXISTS(SELECT 1 FROM bot_delivery WHERE event=?1 AND phase='stream_open' AND status='confirmed')
+               AND NOT EXISTS(SELECT 1 FROM bot_delivery WHERE event=?1 AND phase='final')
+             ON CONFLICT(event,phase) DO NOTHING", [event],
+        )? == 1)
+    }
     pub fn begin_delivery(&self, event: &str, phase: &str) -> Result<bool> {
         Ok(self.conn()?.execute("INSERT INTO bot_delivery(event,phase,status) SELECT event,?2,'sending' FROM bot_inbox WHERE event=?1 AND NOT(action='submit' AND stop!=0 AND state='completed') ON CONFLICT(event,phase) DO NOTHING",params![event,phase])?==1)
     }
@@ -351,13 +380,21 @@ impl Ledger {
             ON CONFLICT(event,phase) DO NOTHING",params![k.event,k.scope,k.digest,id])?==1)
     }
     pub fn finish_delivery(&self, event: &str, phase: &str, confirmed: bool) -> Result<()> {
+        self.set_delivery_status(
+            event,
+            phase,
+            if confirmed { "confirmed" } else { "unknown" },
+        )
+    }
+    pub fn set_delivery_status(
+        &self,
+        event: &str,
+        phase: &str,
+        status: &'static str,
+    ) -> Result<()> {
         let count = self.conn()?.execute(
             "UPDATE bot_delivery SET status=?3 WHERE event=?1 AND phase=?2 AND status='sending'",
-            params![
-                event,
-                phase,
-                if confirmed { "confirmed" } else { "unknown" }
-            ],
+            params![event, phase, status],
         )?;
         if count == 1 {
             Ok(())

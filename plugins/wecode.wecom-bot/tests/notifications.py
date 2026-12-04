@@ -25,6 +25,7 @@ class Host(http.server.ThreadingHTTPServer):
         self.ctx = None
         self.state = "WORKING"
         self.sends = self.gets = self.cancels = 0
+        self.complete_on_cancel = False
         self.port = self.server_port
 
     def task(self):
@@ -68,7 +69,7 @@ class Rpc(http.server.BaseHTTPRequestHandler):
             assert params["id"] == "opaque-task-73"
             if req["method"] == "CancelTask":
                 host.cancels += 1
-                host.state = "CANCELED"
+                host.state = "COMPLETED" if host.complete_on_cancel else "CANCELED"
             else:
                 assert req["method"] == "GetTask"
                 host.gets += 1
@@ -77,14 +78,25 @@ class Rpc(http.server.BaseHTTPRequestHandler):
 
 
 class WeCom(Synthetic):
-    def __init__(self, lose_ack):
+    def __init__(self, mode):
         super().__init__()
-        self.lose_ack = lose_ack
+        self.mode = mode
+        self.open_ack_seen = False
+        self.release_ack = asyncio.Event()
 
     async def send(self, writer, obj, opcode=1):
-        if (self.lose_ack and isinstance(obj, dict) and "errcode" in obj and
-                obj.get("headers", {}).get("req_id", "").startswith("aibot_send_msg-")):
-            return  # the peer applied the send; only its ACK is lost
+        if isinstance(obj, dict) and "errcode" in obj:
+            req = obj["headers"]["req_id"]
+            if self.mode == "lost_ack" and req.startswith("aibot_send_msg-"):
+                return  # the peer applied the proactive send; only its ACK is lost
+            if req == "req-origin" and not self.open_ack_seen:
+                self.open_ack_seen = True
+                if self.mode == "open_rejected":
+                    obj = {**obj, "errcode": 45009}
+                elif self.mode == "open_lost":
+                    return
+                elif self.mode == "open_delayed":
+                    await asyncio.wait_for(self.release_ack.wait(), 4)
         await super().send(writer, obj, opcode)
 
 
@@ -94,7 +106,8 @@ async def scenario(executable, parent, mode):
     host = Host()
     thread = threading.Thread(target=host.serve_forever, daemon=True)
     thread.start()
-    peer = WeCom(mode == "lost_ack")
+    peer = WeCom(mode)
+    host.complete_on_cancel = mode == "stop_race"
     server = await asyncio.start_server(peer.conn, "127.0.0.1", 0)
     port = server.sockets[0].getsockname()[1]
     settings = state / "settings.json"
@@ -108,17 +121,77 @@ async def scenario(executable, parent, mode):
         stderr=asyncio.subprocess.PIPE,
     )
 
-    def receipt_status():
+    def receipt_status(phase="final"):
         with sqlite3.connect(f"file:{state / 'events.sqlite'}?mode=ro", uri=True) as db:
-            return [s for (s,) in db.execute("SELECT status FROM bot_delivery WHERE phase='final' ORDER BY rowid")]
+            return [s for (s,) in db.execute("SELECT status FROM bot_delivery WHERE phase=? ORDER BY rowid", (phase,))]
 
     try:
         await peer.wait(lambda: peer.auths == 1 or proc.returncode is not None, "fixture auth", 5)
         assert proc.returncode is None, "expected a fixture-feature binary"
         group = ROOM if mode == "confirmed" else None
+        if mode == "fast":
+            host.state = "COMPLETED"
         await peer.emit("origin", "long synthetic task", group=group)
-        progress = await peer.result("origin")
-        assert progress["stream"]["finish"] and "已受理" in progress["stream"]["content"], (mode, progress, host.sends, host.gets)
+        if mode in {"fast", "redelivery_before_wire"}:
+            key = "origin"
+            if mode == "redelivery_before_wire":
+                await peer.wait(lambda: host.sends == 1, "host admission", 3)
+                peer.active.close()
+                await peer.wait(lambda: peer.auths == 2, "reconnect before first send intent", 12)
+                assert not peer.posts and not receipt_status("stream_open") and not receipt_status()
+                host.state = "COMPLETED"
+                key = "recover"
+                await peer.emit("origin", "long synthetic task", req="req-" + key)
+            final = await peer.result(key)
+            assert "archive-73" in final["stream"]["content"]
+            assert [p["stream"]["finish"] for p in peer.posts["req-" + key]] == [True]
+            assert not receipt_status("stream_open") and host.sends == 1 and not peer.error
+            return {"mode": mode, "original_tasks": host.sends, "wire_finish_flags": [True],
+                    "socket_generations": peer.auths}
+        await peer.wait(lambda: peer.posts.get("req-origin"), "working indicator", 3)
+        opened,=peer.posts["req-origin"]
+        assert opened["stream"]["finish"] is False and "正在处理" in opened["stream"]["content"]
+        if mode.startswith("open_") or mode == "stop_race":
+            assert host.sends == 1, "host admission must precede the wire receipt"
+            if mode == "stop_race":
+                await peer.emit("stop", "/stop")
+                stop = await peer.result("stop")
+                assert host.cancels == 1 and "已结束" in stop["stream"]["content"]
+                assert "archive-73" not in stop["stream"]["content"]
+            else:
+                host.state = "COMPLETED"
+            if mode == "open_lost":
+                await peer.wait(lambda: peer.auths == 2, "retire generation after missing open ACK", 12)
+                await peer.emit("origin", "long synthetic task", req="redelivery")
+                await peer.emit("status", "/status")
+                status = await peer.result("status")
+                assert "archive-73" in status["stream"]["content"]
+                await asyncio.sleep(.3)
+                assert len(peer.posts["req-origin"]) == 1 and "redelivery" not in peer.posts
+                assert receipt_status("stream_open") == ["unknown"] and not receipt_status()
+            else:
+                if mode == "open_delayed":
+                    await asyncio.sleep(.5)
+                    assert len(peer.posts["req-origin"]) == 1, "do not overlap writes on one req_id"
+                    peer.release_ack.set()
+                final = await peer.result("origin")
+                assert [p["stream"]["finish"] for p in peer.posts["req-origin"]] == [False, True]
+                assert final["stream"]["id"] == opened["stream"]["id"]
+                if mode == "stop_race":
+                    assert "停止" in final["stream"]["content"] and "archive-73" not in final["stream"]["content"]
+                    await peer.wait(lambda: receipt_status("stop_close") == ["confirmed"], "suppressed result closed")
+                    assert not receipt_status()
+                else:
+                    assert "archive-73" in final["stream"]["content"]
+                    await peer.wait(lambda: receipt_status() == ["confirmed"], "unaffected final intent")
+                assert receipt_status("stream_open") == ["rejected" if mode == "open_rejected" else "confirmed"]
+            assert host.sends == 1 and not peer.notices and not peer.error
+            return {"mode": mode, "original_tasks": host.sends, "frames_on_original": len(peer.posts["req-origin"]),
+                    "cancel_calls": host.cancels, "socket_generations": peer.auths, "open_receipts": receipt_status("stream_open"),
+                    "stop_close_receipts": receipt_status("stop_close"), "final_receipts": receipt_status()}
+        progress = await peer.result("origin",140)
+        assert progress["stream"]["finish"] and "仍在" in progress["stream"]["content"]
+        assert opened["stream"]["id"] == progress["stream"]["id"]
         if mode == "stopped":
             await peer.emit("stop", "/stop", group=group)
             await peer.result("stop")
@@ -163,7 +236,9 @@ async def main(executable):
         shutil.copy2(executable, binary)
         digest = hashlib.sha256(binary.read_bytes()).hexdigest()
         results = await asyncio.gather(*(scenario(binary, base, mode) for mode in
-                                         ("confirmed", "off", "stopped", "lost_ack")))
+                                         ("confirmed", "off", "stopped", "lost_ack", "open_rejected",
+                                          "open_delayed", "open_lost", "stop_race", "fast",
+                                          "redelivery_before_wire")))
         return {"fixture_plugin_sha256": digest, "scope": "synthetic local A2A/WeCom, no model", "cases": results}
 
 

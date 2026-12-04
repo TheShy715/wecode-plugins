@@ -233,9 +233,11 @@ class Synthetic:
             assert not self.error,self.error
             if time.monotonic()>end:raise AssertionError("timeout: "+what)
             await asyncio.sleep(.035)
-    async def result(self,msg):
-        await self.wait(lambda:"req-"+msg in self.posts,"reply for "+msg)
-        return self.posts["req-"+msg][-1]
+    async def result(self,msg,timeout=20):
+        def terminal():
+            return next((p for p in self.posts.get("req-"+msg,[]) if p.get("msgtype")!="stream" or p["stream"]["finish"]),None)
+        await self.wait(terminal,"final reply for "+msg,timeout)
+        return terminal()
 
 def run(cmd,env):
     cp=subprocess.run([str(v) for v in cmd],env=env,capture_output=True,text=True,timeout=40)
@@ -311,10 +313,44 @@ async def exercise(root,args):
         before=command("status",1);assert before["configured"] and not before["running"] and ws.auths==0
         assert command("start",2)["start_requested"]
         await ws.wait(lambda:ws.active is not None,"supervised WebSocket subscribe")
+        if args.feedback:
+            # A host-admitted but deliberately blocked model must produce a real wire indicator
+            # before its result exists, then replace it on the same callback and stream.
+            await ws.emit("outside","ignored",sender="not-authorized")
+            started=time.monotonic()
+            await ws.emit("slow",WAIT)
+            await ws.wait(model.entered.is_set,"held real host request")
+            await ws.wait(lambda:ws.posts.get("req-slow"),"nonterminal progress",3)
+            first_ms=round((time.monotonic()-started)*1000)
+            opened,=ws.posts["req-slow"]
+            assert opened["stream"]["finish"] is False and "正在处理" in opened["stream"]["content"]
+            assert not model.release.is_set()
+            await ws.emit("slow",WAIT,req="slow-duplicate")
+            await ws.emit("check","/status")
+            assert "原任务" in (await ws.result("check"))["stream"]["content"]
+            assert len(ws.posts["req-check"])==1 and "slow-duplicate" not in ws.posts
+            # Cross the old 15-second cutoff while the callback is still valid.
+            await asyncio.sleep(max(0,16-(time.monotonic()-started)))
+            assert ws.posts["req-slow"]==[opened] and not ws.notices
+            model.release.set()
+            final=await ws.result("slow")
+            assert ws.posts["req-slow"]==[opened,final] and final["stream"]=={
+                "id":opened["stream"]["id"],"content":"late result","finish":True}
+            await ws.emit("slow",WAIT,req="slow-again")
+            await ws.emit("barrier","/status");await ws.result("barrier")
+            assert not any(k in ws.posts for k in ["req-outside","slow-duplicate","slow-again"])
+            assert len(model.requests)==1 and not ws.notices
+            command("stop",3);await ws.wait(lambda:ws.active is None,"stopped")
+            return {"scope":"installed macOS host + managed fixture plugin; synthetic WebSocket and fixed model",
+                    "hostAppSha256":sha(app),"fixtureAuthorSha256":sha(args.fixture_bin),"installedSeal":seal,
+                    "firstVisibleWireUpdateMs":first_ms,"heldModelSeconds":16,"sameCallbackAndStreamId":True,
+                    "wireFinishFlags":[False,True],"originalModelRequests":1,"duplicateFrames":0,
+                    "proactiveMessages":0,"deniedSenderReplies":0,"realWeCom":False,"realModel":False}
         if args.no_model:
             await ws.emit("no-model-first","hello")
             reply=await ws.result("no-model-first")
             assert reply["stream"]["finish"] and "没有可用的默认模型" in reply["stream"]["content"]
+            assert ws.posts["req-no-model-first"]==[reply]
             ledger=next(root.rglob("events.sqlite"))
             with sqlite3.connect(ledger.as_uri()+"?mode=ro",uri=True) as db:
                 assert db.execute("SELECT state,task FROM bot_inbox WHERE action='submit'").fetchall()==[("model_unavailable",None)]
@@ -448,7 +484,7 @@ async def exercise(root,args):
             await ws.emit("tile","changed caption",req="conflicting-tile",group=ROOM,image=True)
         await ws.emit("wait",WAIT);await ws.wait(model.entered.is_set,"working model request")
         await ws.emit("cancel","/stop");cancel=(await ws.result("cancel"))["stream"]["content"];assert "已停止" in cancel,cancel
-        model.release.set();await ws.wait(lambda:"req-wait" in ws.posts,"original task observed Stop")
+        model.release.set();original=await ws.result("wait");assert "停止" in original["stream"]["content"]
         assert all(v.get("stream",{}).get("content")!="late result" for arr in ws.posts.values() for v in arr)
         assert command("stop",3)["background_disabled"];await ws.wait(lambda:ws.active is None,"managed Stop closed original connection")
         calls=len(model.requests);baseline_effects=(work/"effects.jsonl").read_text().splitlines();assert len(baseline_effects)==1
@@ -499,6 +535,7 @@ def main():
     mode.add_argument("--dual",action="store_true",help="installed two-bot simultaneous lifecycle")
     mode.add_argument("--with-png",action="store_true",help="exercise scoped input through the real local HTTPS fixture")
     mode.add_argument("--expect-no-png",action="store_true",help="exercise refusal in an installed tool-scoped host predating PNG")
+    mode.add_argument("--feedback",action="store_true",help="verify prompt working and final on one passive reply")
     mode.add_argument("--no-model",action="store_true",help="exercise a clear, nonblocking refusal on an installed host without a model")
     a=cli.parse_args()
     a.fixture_bin=a.fixture_bin.resolve(strict=True)
