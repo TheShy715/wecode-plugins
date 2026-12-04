@@ -6,7 +6,6 @@ script never starts a persistent host separately from the normal TUI launcher.
 """
 import argparse
 import asyncio
-import hashlib
 import http.server
 import json
 import os
@@ -31,8 +30,13 @@ class Tui:
                  "-c", str(cwd or root / "work"), line)
 
     def mux(self, *arguments):
-        return subprocess.run([*self.args, *arguments], text=True, capture_output=True,
-                              check=True, timeout=6).stdout
+        result = subprocess.run([*self.args, *arguments], text=True, capture_output=True,
+                                timeout=6)
+        if result.returncode:
+            # send-keys can contain a synthetic setup secret; never print its arguments.
+            raise subprocess.CalledProcessError(result.returncode, ["tmux", arguments[0]],
+                                                stderr=result.stderr)
+        return result.stdout
 
     def screen(self):
         return self.mux("capture-pane", "-p", "-t", "fixture:0.0")
@@ -55,7 +59,7 @@ class Tui:
         # Only synthetic names appear in this isolated profile. Omit any secret.
         raise AssertionError(f"missing {value!r}: {self.screen().replace(DUMMY, '[fixture]')}")
 
-    async def select(self, label):
+    async def select(self, label, *, key="Enter"):
         await self.wait(label)
         for _ in range(8):
             self.keys("Up")
@@ -63,7 +67,7 @@ class Tui:
         for _ in range(12):
             lines = self.screen().splitlines()
             if any(line.lstrip().startswith("›") and label in line for line in lines):
-                self.keys("Enter")
+                self.keys(key)
                 return
             self.keys("Down")
             await asyncio.sleep(.08)
@@ -76,13 +80,11 @@ class Tui:
             pass
 
 
-def label(bot):
-    h = hashlib.sha256()
-    for item in ("bot", bot):
-        data = item.encode()
-        h.update(len(data).to_bytes(8, "big"))
-        h.update(data)
-    return "机器人 " + h.hexdigest()[-8:]
+def label(bot, *, legacy=False):
+    if legacy:
+        return "未命名机器人"
+    # Synthetic fixture creation order (not a derivation from a bot credential).
+    return {BOT: "机器人 1", "second.fixture.bot": "机器人 2"}[bot]
 
 
 async def config(tui, root, bot, peer):
@@ -114,14 +116,14 @@ async def open_plugins(tui):
 
 async def queue_in_original_chat(root, screen, launcher, profile, env, base, model, bots):
     # Keep a second ordinary TUI on the same App (not a copied profile).
-    await screen.select(label(bots[0].bot))
+    await screen.select(label(bots[0].bot), key="Tab")
     await screen.select("私聊")
     await screen.wait("Stock: 13/3")
     observer = Tui(root, launcher, profile, env, "observer.sock")
     try:
         await observer.wait("Ctrl+J")
         await open_plugins(observer)
-        await observer.select(label(bots[0].bot))
+        await observer.select(label(bots[0].bot), key="Tab")
         await observer.select("私聊")
         await observer.wait("Stock: 13/3")
 
@@ -246,7 +248,7 @@ async def exercise(root, opts):
             screen.keys("C-c")
             await screen.wait("添加机器人")
         for bot in bots:
-            await screen.select(label(bot.bot))
+            await screen.select(label(bot.bot), key="Tab")
             await screen.select("启动")
             await bot.wait(lambda: bot.active is not None, f"{bot.bot} subscribed")
             screen.keys("Escape")
@@ -260,7 +262,7 @@ async def exercise(root, opts):
             await asyncio.sleep(.06)
         await asyncio.gather(bots[0].emit("identical", CALC), bots[1].emit("identical", GROUP))
         await asyncio.gather(*(bot.result("identical") for bot in bots))
-        await screen.select(label(bots[1].bot))
+        await screen.select(label(bots[1].bot), key="Tab")
         await screen.select("私聊")
         await screen.wait("Room task complete.")
         assert len(model.requests) == 3, model.requests
@@ -272,7 +274,7 @@ async def exercise(root, opts):
             queue_evidence = await queue_in_original_chat(root, screen, launcher, profile, env, base, model, bots)
             await open_plugins(screen)
         if opts.native_continuation:
-            await screen.select(label(bots[0].bot))
+            await screen.select(label(bots[0].bot), key="Tab")
             await screen.select("私聊")
             await screen.wait("Stock: 13/3")
             def wire_count():
@@ -294,7 +296,7 @@ async def exercise(root, opts):
             assert "Room task complete." in (await bots[1].result("unaffected"))["stream"]["content"]
             await open_plugins(screen)
         for bot in bots:
-            await screen.select(label(bot.bot))
+            await screen.select(label(bot.bot), key="Tab")
             await screen.select("停止")
             await bot.wait(lambda: bot.active is None, f"{bot.bot} independently stopped")
             screen.keys("Escape")

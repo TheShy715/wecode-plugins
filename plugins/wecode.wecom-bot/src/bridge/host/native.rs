@@ -1,7 +1,8 @@
 //! UI transport for an owner-bound ordinary WeCode conversation. This is not
 //! negotiated through the public A2A card and never falls back to A2A.
 use super::{Fault, Host, Task};
-use crate::bridge::{BridgeError, PROCESSING, State, valid_id};
+use crate::bridge::{BridgeError, PROCESSING, State, WorkPhase, valid_id};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use reqwest::Response;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -79,8 +80,9 @@ impl OwnerChannel {
         context: &str,
         message: &str,
         text: &str,
+        png: Option<&[u8]>,
     ) -> Result<NativeTask, Fault> {
-        self.call(host, context, message, Operation::Send(text), None)
+        self.call(host, context, message, Operation::Send { text, png }, None)
             .await
     }
 
@@ -122,7 +124,14 @@ impl OwnerChannel {
             context,
             message,
             workspace_binding: &self.workspace_binding,
-            text: op.text(),
+            text: match op {
+                Operation::Send { text, .. } => Some(text),
+                _ => None,
+            },
+            image_png: match op {
+                Operation::Send { png, .. } => png.map(|bytes| STANDARD.encode(bytes)),
+                _ => None,
+            },
         };
         let response = host
             .client
@@ -133,16 +142,41 @@ impl OwnerChannel {
             .await
             .map_err(|_| Fault::Uncertain)?;
         let status = response.status();
-        let body = read_json(response).await?;
+        let bytes = read_bytes(response).await?;
+        let sends_image = matches!(op, Operation::Send { png: Some(_), .. });
+        // A previous host rejects unknown JSON fields in the extractor, before
+        // admission. Don't turn an arbitrary 422 or transport error into that
+        // conclusion and don't retry on A2A (the owner conversation is private).
+        if sends_image
+            && status == reqwest::StatusCode::UNPROCESSABLE_ENTITY
+            && std::str::from_utf8(&bytes).is_ok_and(|msg| {
+                msg.starts_with("Failed to deserialize the JSON body into the target type:")
+                    && msg.contains("unknown field `imagePng`")
+            })
+        {
+            return Err(Fault::ImageUpgradeNeeded);
+        }
+        let body: Value = serde_json::from_slice(&bytes).map_err(|_| Fault::Uncertain)?;
         if !status.is_success() {
             // No retries or implicit fallback on transport errors, arbitrary
             // status codes, or a mere absence of a receipt from a read.
-            let rejected = matches!(op, Operation::Send(_))
+            let rejected = matches!(op, Operation::Send { .. })
                 && body.get("admitted") == Some(&Value::Bool(false));
             let missing_model = status == reqwest::StatusCode::SERVICE_UNAVAILABLE
                 && body["code"] == "model_not_configured";
             return Err(if rejected && missing_model {
                 Fault::ModelUnavailable
+            } else if rejected
+                && status == reqwest::StatusCode::CONFLICT
+                && body["code"] == "conversation_busy"
+            {
+                Fault::ConversationBusy
+            } else if rejected && sends_image && status.is_client_error() {
+                match body["code"].as_str() {
+                    Some("image_not_supported") => Fault::ModelRefusesImages,
+                    Some("invalid_image") => Fault::InvalidImage,
+                    _ => Fault::Rejected,
+                }
             } else if rejected && status.is_client_error() {
                 Fault::Rejected
             } else {
@@ -166,22 +200,19 @@ fn canonical_uuid(value: &str) -> bool {
 
 #[derive(Clone, Copy)]
 enum Operation<'a> {
-    Send(&'a str),
+    Send {
+        text: &'a str,
+        png: Option<&'a [u8]>,
+    },
     Get,
     Stop,
 }
 impl<'a> Operation<'a> {
     fn segment(self) -> &'static str {
         match self {
-            Self::Send(_) => "send",
+            Self::Send { .. } => "send",
             Self::Get => "get",
             Self::Stop => "stop",
-        }
-    }
-    fn text(self) -> Option<&'a str> {
-        match self {
-            Self::Send(text) => Some(text),
-            _ => None,
         }
     }
 }
@@ -195,6 +226,8 @@ struct Envelope<'a> {
     workspace_binding: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     text: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    image_png: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -207,6 +240,9 @@ struct Receipt {
     run_id: String,
     status: Status,
     text: Option<String>,
+    // Unrecognized optional extensions from a newer host do not suppress the
+    // final answer. Only names from this closed vocabulary can reach WeCom.
+    phase: Option<Value>,
 }
 
 #[derive(Deserialize)]
@@ -232,6 +268,16 @@ fn receipt(
     {
         return Err(Fault::Uncertain);
     }
+    let work_phase = if matches!(r.status, Status::Running) {
+        match r.phase.as_ref().and_then(Value::as_str) {
+            Some("working") => Some(WorkPhase::Working),
+            Some("model") => Some(WorkPhase::Model),
+            Some("tools") => Some(WorkPhase::Tools),
+            _ => None,
+        }
+    } else {
+        None
+    };
     let (state, text, exportable) = match r.status {
         Status::Running => (State::Working, PROCESSING.into(), false),
         Status::Completed => match r.text.filter(|text| !text.trim().is_empty()) {
@@ -256,11 +302,12 @@ fn receipt(
             state,
             text,
             exportable,
+            work_phase,
         },
     })
 }
 
-async fn read_json(mut response: Response) -> Result<Value, Fault> {
+async fn read_bytes(mut response: Response) -> Result<Vec<u8>, Fault> {
     if response
         .content_length()
         .is_some_and(|n| n > MAX_RECEIPT_BYTES as u64)
@@ -274,7 +321,7 @@ async fn read_json(mut response: Response) -> Result<Value, Fault> {
         }
         bytes.extend_from_slice(&chunk);
     }
-    serde_json::from_slice(&bytes).map_err(|_| Fault::Uncertain)
+    Ok(bytes)
 }
 
 #[cfg(test)]
@@ -293,7 +340,7 @@ mod tests {
         let fixture_token = "70".repeat(32);
         let wanted_token = fixture_token.clone();
         let capture = std::thread::spawn(move || {
-            for (operation, http, response) in [
+            for (index, (operation, http, response)) in [
                 (
                     "send",
                     "200 OK",
@@ -311,7 +358,14 @@ mod tests {
                     json!({"admitted":false,"code":"model_not_configured"}),
                 ),
                 ("send", "502 Bad Gateway", json!({"admitted":false})),
-            ] {
+                ("send","200 OK",json!({"source":"owner","context":"conversation","message":"delivery","threadId":"thread","runId":"image-run","status":"running","phase":"model"})),
+                ("send","400 Bad Request",json!({"admitted":false,"code":"image_not_supported"})),
+                ("send","400 Bad Request",json!({"admitted":false,"code":"invalid_image"})),
+                ("send","422 Unprocessable Entity",json!("Failed to deserialize the JSON body into the target type: unknown field `imagePng`, expected …")),
+                ("send","422 Unprocessable Entity",json!("unclassified error")),
+                ("send","409 Conflict",json!({"admitted":false,"code":"conversation_busy"})),
+                ("send","409 Conflict",json!({"code":"conversation_busy"})),
+            ].into_iter().enumerate() {
                 let (mut socket, _) = server.accept().unwrap();
                 socket
                     .set_read_timeout(Some(std::time::Duration::from_secs(3)))
@@ -345,9 +399,10 @@ mod tests {
                 assert!(body.get("tools").is_none() && body.get("workingDirectory").is_none());
                 assert_eq!(
                     body.get("text").and_then(Value::as_str),
-                    (operation == "send").then_some("Open my project")
+                    (operation == "send").then_some(if index < 5 { "Open my project" } else { "" })
                 );
-                let bytes = response.to_string();
+                assert_eq!(body.get("imagePng").and_then(Value::as_str), (index >= 5).then_some("UE5H"));
+                let bytes = response.as_str().map(String::from).unwrap_or_else(|| response.to_string());
                 write!(socket,"HTTP/1.1 {http}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{bytes}",bytes.len()).unwrap();
             }
         });
@@ -358,7 +413,7 @@ mod tests {
             "a9ceae84-b7c9-49ab-9d37-cf17ceb90932".into(),
         )
         .unwrap();
-        let send = || channel.send(&host, "conversation", "delivery", "Open my project");
+        let send = || channel.send(&host, "conversation", "delivery", "Open my project", None);
         let started = send().await.ok().unwrap();
         assert_eq!(started.receipt.state, State::Working);
         let found = channel
@@ -387,6 +442,17 @@ mod tests {
         ));
         assert!(matches!(send().await, Err(Fault::ModelUnavailable)));
         assert!(matches!(send().await, Err(Fault::Uncertain)));
+        let image = || channel.send(&host, "conversation", "delivery", "", Some(b"PNG"));
+        assert_eq!(
+            image().await.ok().unwrap().receipt.work_phase,
+            Some(WorkPhase::Model)
+        );
+        assert!(matches!(image().await, Err(Fault::ModelRefusesImages)));
+        assert!(matches!(image().await, Err(Fault::InvalidImage)));
+        assert!(matches!(image().await, Err(Fault::ImageUpgradeNeeded)));
+        assert!(matches!(image().await, Err(Fault::Uncertain)));
+        assert!(matches!(image().await, Err(Fault::ConversationBusy)));
+        assert!(matches!(image().await, Err(Fault::Uncertain)));
         capture.join().unwrap();
     }
     #[test]
@@ -397,6 +463,7 @@ mod tests {
             message: "delivery-a",
             workspace_binding: "a9ceae84-b7c9-49ab-9d37-cf17ceb90932",
             text: Some("current directory"),
+            image_png: None,
         };
         let complete = json!({"source":"bot-a","context":"chat-a","message":"delivery-a",
             "threadId":"ordinary-thread","runId":"ordinary-run","status":"completed","text":"result"});
@@ -421,8 +488,18 @@ mod tests {
         let mut pending = complete;
         pending["status"] = json!("running");
         pending["text"] = json!("unexpected internal text");
-        let result = receipt(pending, &request, None).ok().unwrap();
-        assert_eq!(result.receipt.text, PROCESSING);
-        assert!(!result.receipt.exportable);
+        for (phase, expected) in [
+            (json!("tools"), Some(WorkPhase::Tools)),
+            (json!("model"), Some(WorkPhase::Model)),
+            (json!("working"), Some(WorkPhase::Working)),
+            (json!("private unexpected detail"), None),
+            (json!({"operation":"read private file"}), None),
+        ] {
+            pending["phase"] = phase;
+            let result = receipt(pending.clone(), &request, None).ok().unwrap();
+            assert_eq!(result.receipt.text, PROCESSING);
+            assert_eq!(result.receipt.work_phase, expected);
+            assert!(!result.receipt.exportable);
+        }
     }
 }

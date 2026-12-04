@@ -73,6 +73,12 @@ impl Origins {
         })
     }
 
+    /// Canonical ASCII HTTPS origins only, suitable for the private settings
+    /// screen (never display a pasted URL, query, or visually ambiguous host).
+    pub(crate) fn into_values(self) -> Vec<String> {
+        self.allowed.into_iter().collect()
+    }
+
     #[cfg(feature = "fixture")]
     pub const FIXTURE_ORIGIN: &str = "https://media.wecode.test";
 

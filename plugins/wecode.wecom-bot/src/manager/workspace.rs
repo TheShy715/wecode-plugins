@@ -176,6 +176,29 @@ impl Permission<'_> {
 }
 
 impl StateDir {
+    /// A display label, never a source of tool authorization. Do not include
+    /// the path, owner identity, grant ticket or any previous/restricted binding.
+    pub(super) fn workspace_label(&self, settings: &Settings) -> io::Result<Option<String>> {
+        let Some(Saved::Owner(p)) = self.read::<Saved>(RECORD)? else {
+            return Ok(None);
+        };
+        if p.source != source(settings)
+            || !canonical_ticket(&p.binding)
+            || !settings.allowed_tools.is_empty()
+        {
+            return Ok(None);
+        }
+        let leaf = p
+            .project
+            .file_name()
+            .map(Path::new)
+            .map(safe_display)
+            .filter(|name| !name.trim().is_empty())
+            .unwrap_or_else(|| "根目录".into());
+        // Bounded on Unicode scalar boundaries; never leak an absolute path as fallback.
+        Ok(Some(leaf.chars().take(64).collect()))
+    }
+
     /// For a *direct, already verified* owner only. Keep this out of status,
     /// tool results and public projections. The authenticated host, not this
     /// file or a peer-supplied path, is the authority on the project.
@@ -198,6 +221,7 @@ pub(super) struct Existing {
     pub(super) bot: Bot,
     source: String,
     project: Option<PathBuf>,
+    pub(super) binding: Option<String>,
 }
 
 impl Manager {
@@ -211,21 +235,22 @@ impl Manager {
             // Legacy advanced configurations with an explicit tool list/group or
             // other non-basic policy are not migrated. Ambiguous historical empty
             // lists get an explicit choice; never widen them on upgrade or start.
-            if s.allowed_tools.is_empty()
-                && s.allowed_group.is_none()
-                && s.media_origins.is_empty()
-                && s.notify_completion
-            {
+            if s.allowed_tools.is_empty() && s.allowed_group.is_none() {
                 let source = source(&s);
-                let project = match bot.state.read::<Saved>(RECORD)? {
-                    Some(Saved::Restricted { .. }) => continue,
-                    Some(Saved::Owner(p)) if p.source == source => Some(p.project),
-                    _ => None,
+                let (project, binding) = match bot.state.read::<Saved>(RECORD)? {
+                    Some(Saved::Owner(p)) if p.source == source && canonical_ticket(&p.binding) => {
+                        (Some(p.project), Some(p.binding))
+                    }
+                    // An unbound older configuration with media/other policy is not an
+                    // ordinary owner. Adding an origin must never promote it.
+                    None if s.media_origins.is_empty() && s.notify_completion => (None, None),
+                    _ => continue,
                 };
                 eligible.push(Existing {
                     bot,
                     source,
                     project,
+                    binding,
                 });
             }
         }

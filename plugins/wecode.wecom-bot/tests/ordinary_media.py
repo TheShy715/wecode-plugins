@@ -1,0 +1,168 @@
+"""Installed owner conversation: verified PNG, real host progress, final text export.
+
+Only local fixed model + synthetic WeCom/TLS media peers. Reuses the installed
+TUI workspace-binding journey, never grants access to a real project or tenant.
+"""
+import argparse
+import asyncio
+import hashlib
+import http.server
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import threading
+
+from installed import (BOT, DUMMY, MEMBER, MEDIA, PKG, TILE, TILE_SHA, Synthetic,
+                       api, binary_setup, dumped, serve_tls, sha, tile_receipt, write)
+from native_panel import Tui, label, open_plugins
+from owner_workspace_ui import accepted, choose, close_private_windows
+
+
+class PictureModel(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        message = next(m for m in reversed(request["messages"]) if m["role"] == "user")
+        tile = tile_receipt(message["content"], request)
+        assert any(t["function"]["name"] == "read" for t in request["tools"])
+        self.server.images.append(tile)
+        assert self.server.release.wait(16), "model held without a visible, factual stage"
+        text = f'{tile["width"]}×{tile["height"]} PNG: {tile["rgb"]}'
+        body = dumped({"id":"local-image","choices":[{"index":0,"finish_reason":"stop",
+            "message":{"role":"assistant","content":text}}]}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+async def run(root, opts):
+    project = root / "owner-pictures"
+    project.mkdir()
+    home = root / "home"
+    home.mkdir()
+    env = {k:v for k,v in os.environ.items() if k in {"PATH","LANG","TMPDIR","LC_ALL"}}
+    env.update(HOME=str(home), TERM="xterm-256color", PYTHONDONTWRITEBYTECODE="1")
+    kit = json.loads(subprocess.check_output([opts.launcher,"plugin-kit"], env=env))
+    launcher = Path(kit["app"]).parent / "wecode"
+    model = http.server.ThreadingHTTPServer(("127.0.0.1",0), PictureModel)
+    model.release = threading.Event()
+    model.images = []
+    threading.Thread(target=model.serve_forever,daemon=True).start()
+    media = serve_tls(root)
+    peer = Synthetic()
+    wire = await asyncio.start_server(peer.conn, "127.0.0.1", 0)
+    tui = None
+    started = False
+    try:
+        port = wire.sockets[0].getsockname()[1]
+        app,profile,_,seal,base = binary_setup(root,opts.fixture_bin,launcher,model,port,env,seed=False)
+        tui = Tui(root,launcher,profile,env,cwd=project)
+        await tui.wait("Ctrl+J")
+        await open_plugins(tui)
+        await tui.wait("添加机器人")
+        data = root/"packages"/".wecode-managed-v1"/"data-v1"
+        state, = (p for p in data.iterdir() if p.is_dir())
+        settings = state/"settings.json"
+        write(settings, dict(version=1,bot_id=BOT,secret=DUMMY,private_user=MEMBER,
+             notify_completion=True,fixture_peer=f"127.0.0.1:{port}",
+             fixture_media_peer=f"127.0.0.1:{media.server_port}",fixture_media_ca=(root/"root.pem").read_text()))
+        settings.chmod(0o600)
+        await tui.wait(label(BOT, legacy=True))
+        await choose(tui,project)
+        assert accepted(root)[0][1] == str(project.resolve())
+        api(base,"/api/tasks",{"instance":"local","task":"bot-management"})
+        seq = 0
+        def manage(op):
+            nonlocal seq
+            seq += 1
+            r = api(base,"/api/tasks/local/bot-management/commands",
+                {"id":f"media-{seq}","name":PKG+"::wecom-bot."+op,"input":{}})
+            assert r["status"]=="succeeded", r
+            return r["value"]
+        started = True
+        assert manage("start")["start_requested"]
+        await peer.wait(lambda:peer.active is not None,"supervised owner connection")
+        async def media_setting(value):
+            await tui.select("添加机器人")
+            await tui.wait("5  已配对机器人：管理图片来源")
+            tui.text("5")
+            await tui.wait("输入新的来源")
+            tui.text(value)
+            await tui.wait("已结束本机设置")
+        await peer.emit("unapproved",TILE,image=True)
+        assert "图片未下载" in (await peer.result("unapproved"))["stream"]["content"]
+        assert media.fetches==0 and not model.images
+        # No direct allowlist writes. Exercise the actual private setup and active
+        # background connection under the normal /plugins panel.
+        await media_setting(MEDIA)
+        assert peer.auths == 1 and manage("status")["phase"]=="online"
+        await peer.emit("denied",TILE,sender="not-the-owner",image=True)
+        await peer.emit("unsupported","",file=True)
+        refusal=(await peer.result("unsupported"))["stream"]["content"]
+        assert "未下载或提交" in refusal and media.fetches==0 and not model.images,refusal
+        await peer.emit("tile",TILE,image=True)
+        await peer.wait(lambda:bool(model.images),"ordinary model got checked image")
+        await peer.wait(lambda:len(peer.posts.get("req-tile",[]))>=2,"actual model phase",8)
+        before=[frame["stream"] for frame in peer.posts["req-tile"]]
+        assert [frame["content"] for frame in before] == ["WeCode 正在处理…","WeCode 正在等待模型回复…"], before
+        assert all(not frame["finish"] for frame in before) and len({frame["id"] for frame in before})==1
+        model.release.set()
+        answer=(await peer.result("tile"))["stream"]
+        assert answer == dict(id=before[0]["id"],content="2×1 PNG: ff00000000ff",finish=True),answer
+        session, = manage("status")["sessions"]
+        assert session["mode"]=="tools"
+        await peer.emit("export","/file")
+        file=await peer.result("export")
+        assert file == {"msgtype":"file","file":{"media_id":"owned1"}} and peer.chunks==answer["content"].encode()
+        await peer.emit("tile",TILE,image=True,req="redelivery")
+        await peer.emit("barrier","/status")
+        status=(await peer.result("barrier"))["stream"]["content"]
+        assert status=="已完成。\n"+answer["content"] and session["runId"] not in status
+        await peer.wait(lambda:media.fetches==2,"original checked on redelivery")
+        assert "redelivery" not in peer.posts and "req-denied" not in peer.posts
+        assert model.images==[dict(sha256=TILE_SHA,width=2,height=1,rgb="ff00000000ff")]
+        await media_setting("-")
+        await peer.emit("revoked",TILE,image=True)
+        assert "图片未下载" in (await peer.result("revoked"))["stream"]["content"]
+        assert media.fetches==2 and len(model.images)==1 and peer.auths==1
+        await tui.select(label(BOT, legacy=True), key="Tab")
+        await tui.select("私聊")
+        await tui.wait(answer["content"])
+        return dict(host_app_sha256=sha(app),installed_fixture_package=seal,ordinary_tools=True,
+            approved_original_sha256=TILE_SHA,model_requests=1,image_dimensions=[2,1],
+            observed_progress=["working","model","completed"],same_message=True,original_tui=True,
+            file_export_bytes=len(peer.chunks),file_export_sha256=hashlib.sha256(peer.chunks).hexdigest(),
+            wrong_sender_replies=0,unsupported_file_downloads=0,live_origin_approval_via_panel=True,
+            live_origin_revocation_no_fetch=True,subscriptions=peer.auths,extra_model_requests_on_replay=0,
+            real_wecom=False,real_model=False)
+    finally:
+        model.release.set()
+        if started:
+            try:
+                manage("stop")
+            except (OSError,KeyError,AssertionError):
+                pass
+        if tui:
+            await close_private_windows([tui],base)
+        wire.close()
+        await wire.wait_closed()
+        for server in (model,media):
+            server.shutdown()
+            server.server_close()
+
+
+if __name__=="__main__":
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--launcher",default="wecode")
+    parser.add_argument("--fixture-bin",type=Path,required=True)
+    args=parser.parse_args()
+    args.fixture_bin=args.fixture_bin.resolve(strict=True)
+    with tempfile.TemporaryDirectory(prefix="wecode-ordinary-media-") as tmp:
+        result=asyncio.run(asyncio.wait_for(run(Path(tmp).resolve(),args),120))
+    print(json.dumps(result,ensure_ascii=False))

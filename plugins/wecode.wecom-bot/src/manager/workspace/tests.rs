@@ -81,11 +81,34 @@ fn pairing_freezes_actual_window_with_distinct_bots_no_path_or_ticket_outside_se
     assert_eq!(receipt["existing"], ONE);
     for projection in [
         cold.list().unwrap(),
-        cold.panel().unwrap(),
         cold.call("status", Some(&a.key), None).unwrap().unwrap(),
     ] {
         let json = projection.to_string();
-        assert!(!json.contains(ONE) && !json.contains(TWO) && !json.contains("window-a"));
+        assert!(
+            !json.contains(ONE)
+                && !json.contains(TWO)
+                && !json.contains("window-a")
+                && !json.contains("window-b")
+        );
+    }
+    // Only the local management page gets the non-secret project name. Tabs
+    // for different bots must not leak the other's name, any ticket or full path.
+    let panel = cold.panel().unwrap();
+    let wire = panel.to_string();
+    assert!(!wire.contains(ONE) && !wire.contains(TWO));
+    assert!(!wire.contains(temp.path().to_str().unwrap()));
+    for (key, own, other) in [
+        (&a.key, "window-a", "window-b"),
+        (&b.key, "window-b", "window-a"),
+    ] {
+        let row = panel["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["key"] == key.as_str())
+            .unwrap();
+        let detail = row["detail"].as_str().unwrap();
+        assert!(detail.contains(own) && !detail.contains(other));
     }
 }
 
@@ -157,4 +180,61 @@ fn unbind_and_private_repair_can_restore_the_same_project_without_widening_an_ac
     );
     let receipt: Value = serde_json::from_slice(&fs::read(&again.receipt).unwrap()).unwrap();
     assert_eq!(receipt["existing"], ONE);
+}
+
+#[test]
+fn media_setting_is_a_private_existing_owner_edit_not_a_grant() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::set_permissions(temp.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let manager = Manager::new(StateDir::open(temp.path()).unwrap());
+    let bot = manager
+        .add_local(
+            settings("a", "self"),
+            Permission::Paired(&offer(temp.path(), "proj", ONE)),
+        )
+        .unwrap();
+    let _restricted = manager
+        .add_local(settings("b", "self"), Permission::Restricted)
+        .unwrap();
+    let legacy = manager
+        .add_local(settings("c", "self"), Permission::Legacy)
+        .unwrap();
+    let candidates = manager.workspace_candidates().unwrap();
+    let row = candidates.iter().find(|r| r.bot.key == bot.key).unwrap();
+    let unbound = candidates.iter().find(|r| r.bot.key == legacy.key).unwrap();
+    let origin = vec!["https://media.example.test".to_string()];
+    assert!(manager.save_owner_media(unbound, origin.clone()).is_err());
+    assert!(
+        manager
+            .save_owner_media(
+                row,
+                vec!["https://media.example.test/private?token=x".into()]
+            )
+            .is_err()
+    );
+    assert!(bot.state.settings().unwrap().media_origins.is_empty());
+    manager.save_owner_media(row, origin.clone()).unwrap();
+    let s = bot.state.settings().unwrap();
+    assert_eq!(s.media_origins, origin);
+    assert_eq!(bot.state.channel_binding(&s).unwrap().as_deref(), Some(ONE));
+    assert!(s.allowed_group.is_none() && s.allowed_tools.is_empty());
+    assert!(
+        manager
+            .workspace_candidates()
+            .unwrap()
+            .iter()
+            .any(|r| r.bot.key == bot.key && r.binding.is_some())
+    );
+    assert!(
+        !manager
+            .list()
+            .unwrap()
+            .to_string()
+            .contains("media.example.test")
+    );
+    manager.save_owner_media(row, vec![]).unwrap();
+    // Simulate a new explicit restricted policy while the old menu is open.
+    Permission::Restricted.record(&bot.state, &s).unwrap();
+    assert!(manager.save_owner_media(row, origin).is_err());
+    assert!(bot.state.settings().unwrap().media_origins.is_empty());
 }

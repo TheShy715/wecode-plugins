@@ -86,7 +86,7 @@ async def exercise(root, opts):
         settings = state / "settings.json"
         write(settings, dict(version=1, bot_id=BOT, secret=DUMMY, private_user=MEMBER, notify_completion=True))
         settings.chmod(0o600)
-        await first.wait(label(BOT))
+        await first.wait(label(BOT, legacy=True))
         await choose(first, a)
         old = accepted(root)
         assert len(old) == 1 and old[0][:2] == ("wecode.wecom-bot", str(a.resolve())), old
@@ -99,7 +99,7 @@ async def exercise(root, opts):
         windows.append(second)
         await second.wait("Ctrl+J")
         await open_plugins(second)
-        await second.wait(label(BOT))
+        await second.wait(label(BOT, legacy=True))
         await choose(second, b, a)
         assert accepted(root) == old
         assert json.loads(ready.read_bytes())["generation"] == generation

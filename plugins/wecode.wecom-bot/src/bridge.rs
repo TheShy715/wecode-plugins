@@ -22,6 +22,25 @@ use tokio::sync::Semaphore;
 
 pub(crate) const PROCESSING: &str = "WeCode 正在处理…";
 
+/// Only coarse, source-bound host phases. Never derive a public update from
+/// assistant drafts, tool names/arguments, reasoning or local UI activity.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum WorkPhase {
+    Working,
+    Model,
+    Tools,
+}
+impl WorkPhase {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Working => PROCESSING,
+            Self::Model => "WeCode 正在等待模型回复…",
+            Self::Tools => "WeCode 正在使用工具…",
+        }
+    }
+}
+pub(crate) const MAX_TEXT: usize = 16 * 1024;
+
 #[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Policy {
@@ -73,6 +92,8 @@ pub struct Reply {
     kind: Action,
     #[serde(skip)]
     exportable: bool,
+    #[serde(skip)]
+    pub(crate) work_phase: Option<WorkPhase>,
 }
 impl fmt::Debug for Reply {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -245,7 +266,7 @@ impl Bridge {
         self.key_for(v, false)
     }
     fn key_for(&self, v: &Inbound, png: bool) -> Result<Key, BridgeError> {
-        if v.text.len() > 16 * 1024 || (!png && v.text.trim().is_empty()) {
+        if v.text.len() > MAX_TEXT || (!png && v.text.trim().is_empty()) {
             return Err(BridgeError::Invalid);
         }
         self.bound_key(v, Some(&v.text))
@@ -457,11 +478,28 @@ impl Bridge {
                             if t.state == State::Working && !latest.live() {
                                 return self.read(latest, false).await;
                             }
-                            Ok(Self::reply(&row, &latest, false, t.state, t.text))
+                            let mut reply = Self::reply(&row, &latest, false, t.state, t.text);
+                            reply.work_phase = t.work_phase;
+                            Ok(reply)
                         }
                         Err(err) => {
                             match err {
-                                Fault::ModelUnavailable => self.db.model_unavailable(&row.event)?,
+                                Fault::ConversationBusy => self
+                                    .db
+                                    .rejected_before_admission(&row.event, "conversation_busy")?,
+                                Fault::ModelUnavailable => self
+                                    .db
+                                    .rejected_before_admission(&row.event, "model_unavailable")?,
+                                Fault::ModelRefusesImages => self
+                                    .db
+                                    .rejected_before_admission(&row.event, "image_not_supported")?,
+                                Fault::InvalidImage => self
+                                    .db
+                                    .rejected_before_admission(&row.event, "invalid_image")?,
+                                Fault::ImageUpgradeNeeded => self.db.rejected_before_admission(
+                                    &row.event,
+                                    "image_upgrade_needed",
+                                )?,
                                 Fault::Rejected | Fault::Uncertain => self
                                     .db
                                     .lost_send(&row.event, matches!(err, Fault::Rejected))?,
@@ -559,16 +597,35 @@ impl Bridge {
             "sending" | "unknown" if original.task.is_none() => Some((
                 State::Unknown,
                 if row.action == "stop" {
-                    "已记录停止请求，但尚无可核实的原任务引用；未确认停止。"
+                    "已请求停止，但还不能确认任务是否已停止。"
                 } else {
-                    "原提交的结果暂未确认，不会重发。可以直接发新消息继续。"
+                    "这条消息的结果暂未确认，不会自动重发。可以直接发新消息继续。"
                 },
             )),
             "model_unavailable" => Some((
                 State::Failed,
                 "WeCode 没有可用的默认模型，这条消息没有开始执行。请在本机连接并选择模型，然后发一条新消息。",
             )),
-            "failed" if original.task.is_none() => Some((State::Failed, "宿主拒绝了本次提交。")),
+            "conversation_busy" => Some((
+                State::Busy,
+                "这段会话正在处理上一条消息，本条未提交。请等当前回复结束后再发。",
+            )),
+            "image_not_supported" => Some((
+                State::Failed,
+                "当前模型不能看图。请在 WeCode 中选择支持图片的模型，再重新发送图片。",
+            )),
+            "invalid_image" => Some((
+                State::Failed,
+                "这张图片无法读取，未交给模型。请重新发送一张 PNG 图片。",
+            )),
+            "image_upgrade_needed" => Some((
+                State::Failed,
+                "当前 WeCode 版本还不能从企微接收图片。请先更新 WeCode，再重新发送图片。",
+            )),
+            "failed" if original.task.is_none() => Some((
+                State::Failed,
+                "WeCode 没有开始处理这条消息。请在本机查看当前会话后再试。",
+            )),
             _ => None,
         };
         if let Some((s, t)) = canned {
@@ -576,7 +633,10 @@ impl Bridge {
         }
         if let Some(t) = self.refresh(&original).await? {
             let text = match (row.action.as_str(), t.state) {
-                ("status", _) => format!("原任务：{}\n{}", t.id, t.text),
+                ("status", State::Working) if let Some(phase) = t.work_phase => {
+                    phase.label().into()
+                }
+                ("status", State::Completed) if t.exportable => format!("已完成。\n{}", t.text),
                 // A stop response is a control receipt, not a second copy of the
                 // answer that the user just asked us not to send.
                 ("stop", State::Completed) => "任务已结束；已完成的操作不会回滚。".into(),
@@ -585,6 +645,7 @@ impl Bridge {
             };
             let mut reply = Self::reply(&row, &original, replay, t.state, text);
             reply.exportable = t.exportable && reply.kind == Action::Export;
+            reply.work_phase = t.work_phase;
             return Ok(reply);
         }
         Ok(Self::reply(
@@ -592,7 +653,7 @@ impl Bridge {
             &original,
             replay,
             State::Unknown,
-            "无法从原宿主核实任务状态；不会重新派发。".into(),
+            "暂时查不到任务状态，不会重复执行。稍后可发 /status 再查。".into(),
         ))
     }
     fn reply(row: &Row, orig: &Row, replay: bool, state: State, text: String) -> Reply {
@@ -604,6 +665,7 @@ impl Bridge {
             replay,
             kind: Action::stored(&row.action).expect("private action"),
             exportable: false,
+            work_phase: None,
         }
     }
     /// Freeze an unadmitted callback before sending its terminal refusal. A retry of a
@@ -637,9 +699,26 @@ impl Bridge {
         self.db
             .begin_running_indicator(&r.event, r.task.as_deref().ok_or(BridgeError::Invalid)?)
     }
-    pub(crate) fn finish_running_indicator(
+    pub(crate) fn begin_phase_update(
         &self,
         r: &Reply,
+        previous: &str,
+        step: &str,
+    ) -> Result<bool, BridgeError> {
+        if !r.is_running_submission() {
+            return Ok(false);
+        }
+        self.db.begin_phase_update(
+            &r.event,
+            r.task.as_deref().ok_or(BridgeError::Invalid)?,
+            previous,
+            step,
+        )
+    }
+    pub(crate) fn finish_indicator(
+        &self,
+        r: &Reply,
+        step: &str,
         delivery: Result<(), crate::wire::SendError>,
     ) -> Result<(), BridgeError> {
         use crate::wire::SendError::*;
@@ -649,7 +728,7 @@ impl Bridge {
             Err(Unknown) => "unknown",
             Err(Invalid | Busy | Offline | Stale) => "not_sent",
         };
-        self.db.set_delivery_status(&r.event, "stream_open", status)
+        self.db.set_delivery_status(&r.event, step, status)
     }
     pub(crate) fn has_running_indicator(&self, r: &Reply) -> Result<bool, BridgeError> {
         self.db.has_running_indicator(&r.event)

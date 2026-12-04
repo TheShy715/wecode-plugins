@@ -4,7 +4,7 @@ loopback peers. Model fixture proves transport, authorization, tool execution an
 
 python3 -B tests/installed.py --fixture-bin /absolute/wecode-wecom-bot [--launcher /path/wecode]
 """
-import argparse, asyncio, base64, contextlib, csv, hashlib, http.server, json, os, pathlib, re
+import argparse, asyncio, base64, contextlib, csv, hashlib, http.server, json, os, pathlib
 import select, shutil, signal, socket, sqlite3, ssl, struct, subprocess, sys, tempfile, threading, time, zlib
 from urllib.request import ProxyHandler, Request, build_opener
 
@@ -327,7 +327,7 @@ async def exercise(root,args):
             assert not model.release.is_set()
             await ws.emit("slow",WAIT,req="slow-duplicate")
             await ws.emit("check","/status")
-            assert "原任务" in (await ws.result("check"))["stream"]["content"]
+            assert (await ws.result("check"))["stream"]["content"] == "WeCode 正在处理…"
             assert len(ws.posts["req-check"])==1 and "slow-duplicate" not in ws.posts
             # Cross the old 15-second cutoff while the callback is still valid.
             await asyncio.sleep(max(0,16-(time.monotonic()-started)))
@@ -388,17 +388,18 @@ async def exercise(root,args):
                 assert json.loads((work/"inventory-result.json").read_bytes())=={"stock":13,"records":3}
                 await asyncio.gather(ws.emit("scope","/status"),peer_b.emit("scope","/status"))
                 scopes=await asyncio.gather(ws.result("scope"),peer_b.result("scope"))
-                task_ids=[re.search(r"原任务：([\w-]+)",r["stream"]["content"]).group(1) for r in scopes]
+                assert [r["stream"]["content"] for r in scopes] == ["已完成。\nStock: 13/3", "已完成。\nRoom task complete."]
+                observed={row["bot_key"]:row["sessions"] for row in command("list",40)["bots"]}
+                task_ids=[observed[row["bot_key"]][0]["runId"] for row in (a,b)]
                 tasks=[api(base,"/a2a/rpc",{"id":i,"jsonrpc":"2.0","method":"GetTask","params":{"id":tid}})["result"] for i,tid in enumerate(task_ids)]
                 assert len({r["contextId"] for r in tasks})==2 and len(set(task_ids))==2
-                observed={row["bot_key"]:row["sessions"] for row in command("list",40)["bots"]}
                 assert observed[a["bot_key"]]==[{"name":"私聊","mode":"a2a","threadId":tasks[0]["contextId"],"runId":task_ids[0]}]
                 assert observed[b["bot_key"]]==[{"name":"私聊","mode":"a2a","threadId":tasks[1]["contextId"],"runId":task_ids[1]}]
                 assert targeted("stop",12,a)["background_disabled"]
                 await ws.wait(lambda:ws.active is None,"first bot independently stopped")
                 assert peer_b.active is not None and targeted("status",13,b)["phase"]=="online"
                 await peer_b.emit("still-live","/status")
-                assert task_ids[1] in (await peer_b.result("still-live"))["stream"]["content"]
+                assert (await peer_b.result("still-live"))["stream"]["content"] == "已完成。\nRoom task complete."
                 calls=len(model.requests)
                 ws.reject_auth=True
                 assert targeted("start",15,a)["start_requested"]
@@ -432,7 +433,7 @@ async def exercise(root,args):
                 await peer_b.wait(lambda:peer_b.auths==2 and peer_b.active is not None,"desired second bot resumed on cold host")
                 assert ws.auths==1 and ws.active is None
                 await peer_b.emit("same-id",GROUP,req="cold-redelivery")
-                await peer_b.emit("cold-status","/status");assert task_ids[1] in (await peer_b.result("cold-status"))["stream"]["content"]
+                await peer_b.emit("cold-status","/status");assert (await peer_b.result("cold-status"))["stream"]["content"] == "已完成。\nRoom task complete."
                 assert "cold-redelivery" not in peer_b.posts and len(model.requests)==calls
                 assert targeted("stop",14,b)["background_disabled"]
                 await peer_b.wait(lambda:peer_b.active is None,"last bot stopped")
@@ -458,7 +459,9 @@ async def exercise(root,args):
         assert json.loads((work/"inventory-result.json").read_bytes())=={"stock":13,"records":3}
         await ws.emit("one",CALC,req="duplicate-1");await ws.emit("one","modified",req="conflict-1")
         await ws.emit("status1","/status");t=(await ws.result("status1"))["stream"]["content"]
-        tid=re.search(r"原任务：([\w-]+)",t).group(1)
+        assert t == "已完成。\nStock: 13/3", t
+        direct, = (s for s in command("status",701)["sessions"] if s["name"]=="私聊")
+        tid=direct["runId"]
         read=api(base,"/a2a/rpc",{"id":1,"jsonrpc":"2.0","method":"GetTask","params":{"id":tid}})["result"]
         assert read["id"]==tid and read["status"]["state"]=="TASK_STATE_COMPLETED" and len(model.requests)==2
         await ws.emit("file","/file");file=await ws.result("file");assert file=={"msgtype":"file","file":{"media_id":"owned1"}} and ws.chunks==b"Stock: 13/3"
@@ -475,7 +478,9 @@ async def exercise(root,args):
             tile=(await ws.result("tile"))["stream"];assert tile["finish"] and tile["content"]=="Tile: 2x1 red-blue.",tile
             assert media.fetches==1 and len(model.images)==1
             await ws.emit("tile-status","/status",group=ROOM);tile_status=(await ws.result("tile-status"))["stream"]["content"]
-            image_tid=re.search(r"原任务：([\w-]+)",tile_status).group(1)
+            assert tile_status == "已完成。\nTile: 2x1 red-blue.", tile_status
+            room, = (s for s in command("status",702)["sessions"] if s["name"]=="已授权群聊")
+            image_tid=room["runId"]
             def read_image():
                 return api(base,"/a2a/rpc",{"id":3,"jsonrpc":"2.0","method":"GetTask","params":{"id":image_tid,"historyLength":2}})["result"]
             image_task=read_image()

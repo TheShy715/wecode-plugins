@@ -2,6 +2,8 @@
 //! place: only the old settings name is retired so an old binary fails closed
 //! instead of mistaking another bot's aggregate lease for an old start.
 mod lifecycle;
+mod media;
+mod panel;
 mod workspace;
 
 use crate::{
@@ -87,7 +89,7 @@ impl Bot {
         Ok(self
             .state
             .read::<String>("name.json")?
-            .unwrap_or_else(|| format!("机器人 {}", &self.key[self.key.len() - 8..])))
+            .unwrap_or_else(|| "未命名机器人".into()))
     }
 
     fn status(&self) -> io::Result<Value> {
@@ -146,6 +148,15 @@ impl Manager {
         self.0.path().join(SLOTS)
     }
     fn slots(&self) -> io::Result<Vec<Bot>> {
+        self.slots_for(|_, error| Err(error))
+    }
+
+    // Mutating lookups still require a fully verified catalogue. The read-only
+    // panel can isolate a bad named slot, showing it without any action.
+    fn slots_for(
+        &self,
+        mut invalid: impl FnMut(&str, io::Error) -> io::Result<()>,
+    ) -> io::Result<Vec<Bot>> {
         let mut roots = Vec::new();
         if self.0.legacy().configured()? {
             roots.push(Bot::from_state(self.0.legacy(), false)?);
@@ -165,6 +176,7 @@ impl Manager {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(roots),
             Err(e) => return Err(e),
         };
+        let mut seen = roots.len();
         for row in fs::read_dir(dir.path())? {
             let row = row?;
             let Some(name) = row.file_name().into_string().ok() else {
@@ -173,20 +185,30 @@ impl Manager {
             if !valid_key(&name) {
                 continue;
             }
-            let state = StateDir::open(&row.path())?;
-            let bot = if state.configured()? {
-                Bot::from_state(state, false)?
-            } else {
-                Bot {
-                    key: name.clone(),
-                    state,
-                    legacy_unmigrated: false,
-                }
-            };
-            if bot.key != name || roots.iter().any(|r| r.key == name) || roots.len() == MAX_BOTS {
-                return Err(io::Error::other("invalid bot catalogue identity"));
+            if seen >= MAX_BOTS {
+                return Err(io::Error::other("invalid bot catalogue size"));
             }
-            roots.push(bot);
+            seen += 1;
+            let probe = || {
+                let state = StateDir::open(&row.path())?;
+                let bot = if state.configured()? {
+                    Bot::from_state(state, false)?
+                } else {
+                    Bot {
+                        key: name.clone(),
+                        state,
+                        legacy_unmigrated: false,
+                    }
+                };
+                if bot.key != name || roots.iter().any(|r| r.key == name) {
+                    return Err(io::Error::other("invalid bot catalogue identity"));
+                }
+                Ok(bot)
+            };
+            match probe() {
+                Ok(bot) => roots.push(bot),
+                Err(e) => invalid(&name, e)?,
+            }
         }
         roots.sort_by(|a, b| a.key.cmp(&b.key));
         Ok(roots)
@@ -245,7 +267,9 @@ impl Manager {
             };
         }
         if bots.len() >= MAX_BOTS {
-            return Err(setup::error("已达到本机机器人数量上限。"));
+            return Err(setup::error(
+                "本机最多保留 16 个机器人（含已解绑记录）。已有机器人可以重新绑定。",
+            ));
         }
         Ok(())
     }
@@ -256,7 +280,13 @@ impl Manager {
         let _setup = self.0.acquire_lock("setup.lock")?;
         let offer = workspace::Offer::from_local_setup()?;
         let existing = self.workspace_candidates()?;
-        let mode = setup::select(!existing.is_empty())?;
+        let mode = setup::select(
+            !existing.is_empty(),
+            existing.iter().any(|r| r.binding.is_some()),
+        )?;
+        if mode == setup::Mode::OwnerMedia {
+            return self.choose_owner_media(&existing);
+        }
         if mode == setup::Mode::ExistingProject {
             return self.choose_existing_project(&existing, &offer);
         }
@@ -285,12 +315,23 @@ impl Manager {
         self.validate_add(&settings.bot_id)?;
         self.migrate()?;
         let key = bridge::hash("bot", &[&settings.bot_id]);
-        if let Some(slot) = self.slots()?.into_iter().find(|bot| bot.key == key) {
+        let slots = self.slots()?;
+        if let Some(slot) = slots.iter().find(|bot| bot.key == key) {
             let _worker = slot.state.acquire_runner()?;
             permission.record(&slot.state, &settings)?;
             slot.state.write(slot.state.settings_name(), &settings)?;
-            return Ok(slot);
+            return Ok(slot.clone());
         }
+        // Assign a stable human label on creation, not on refresh (or from the secret/ID).
+        // Never rename another slot when insertion order changes or a bot is rebound.
+        let used = slots
+            .iter()
+            .map(Bot::label)
+            .collect::<io::Result<std::collections::BTreeSet<_>>>()?;
+        let label = (1..)
+            .map(|n| format!("机器人 {n}"))
+            .find(|label| !used.contains(label))
+            .expect("finite catalogue");
         let path = self.directory();
         #[cfg(unix)]
         {
@@ -313,6 +354,7 @@ impl Manager {
         let state = StateDir::open(staging.path())?;
         permission.record(&state, &settings)?;
         state.write("settings.json", &settings)?;
+        state.write("name.json", &label)?;
         let target = directory.path().join(key);
         fs::rename(staging.path(), &target)?;
         File::open(directory.path())?.sync_all()?;
@@ -329,46 +371,19 @@ impl Manager {
 
     pub fn panel(&self) -> io::Result<Value> {
         let mut rows = Vec::new();
-        for bot in self.slots()? {
-            let status = bot.status()?;
-            let actions: &[&str] = if status["configured"] != true {
-                &[]
-            } else if status["start_requested"] == true {
-                &["stop", "rename"]
-            } else if status["running"] == true {
-                &[]
-            } else {
-                &["start", "rename", "unbind"]
-            };
-            let phase = match (
-                status["phase"].as_str(),
-                status["running"] == true,
-                status["start_requested"] == true,
-            ) {
-                (Some("authorization_required"), _, _) => "待授权",
-                (_, true, false) => "正在停止",
-                (Some("online"), true, true) => "在线",
-                (Some("reconnecting"), true, true) => "正在重连",
-                (Some("displaced"), false, false) => "连接被替换",
-                (Some("unauthorized"), false, false) => "认证失败",
-                (_, _, true) => "正在连接",
-                _ => "已停止",
-            };
-            let sessions: Vec<_> = status["sessions"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|s| {
-                    let mut view =
-                        json!({"label":s["name"],"context_id":s["threadId"],"task_id":s["runId"]});
-                    if s["mode"] == "tools" {
-                        view["mode"] = json!("tools");
-                    }
-                    view
-                })
-                .collect();
-            rows.push(json!({"key":bot.key,"label":status["name"],"status":phase,"online":phase=="在线","actions":actions,"sessions":sessions}));
+        let bots = self.slots_for(|key, _| {
+            rows.push(panel::unavailable(key, "状态暂不可用"));
+            Ok(())
+        })?;
+        for bot in bots {
+            rows.push(bot.panel_row().unwrap_or_else(|_| {
+                panel::unavailable(
+                    &bot.key,
+                    &bot.label().unwrap_or_else(|_| "未命名机器人".into()),
+                )
+            }));
         }
+        rows.sort_by(|a, b| a["key"].as_str().cmp(&b["key"].as_str()));
         Ok(json!({"rows":rows}))
     }
 
@@ -514,6 +529,35 @@ mod tests {
                 .to_string()
                 .contains("synthetic-test-secret")
         );
+    }
+
+    #[test]
+    fn broken_slot_does_not_hide_other_records_or_offer_unverified_actions() {
+        let (_root, m) = fixture();
+        let a = m.add(settings("fixture-a")).unwrap();
+        let b = m.add(settings("fixture-b")).unwrap();
+        assert_eq!(a.label().unwrap(), "机器人 1");
+        assert_eq!(b.label().unwrap(), "机器人 2");
+        fs::write(a.state.path().join("run.json"), b"invalid").unwrap();
+        let panel = m.panel().unwrap();
+        let rows = panel["rows"].as_array().unwrap();
+        let bad = rows.iter().find(|r| r["key"] == a.key).unwrap();
+        let good = rows.iter().find(|r| r["key"] == b.key).unwrap();
+        assert_eq!(bad["online"], Value::Null);
+        assert_eq!(bad["status"], "状态暂不可用");
+        assert_eq!(bad["actions"], json!([]));
+        assert_eq!(good["label"], "机器人 2");
+        assert_eq!(good["status"], "已停止");
+        assert!(good["detail"].as_str().unwrap().contains("等待首次消息"));
+        let old = fs::read(b.state.path().join("settings.json")).unwrap();
+        // Even a damaged identity is never used to dispatch a catalogue command.
+        a.state
+            .write("settings.json", &settings("different-id"))
+            .unwrap();
+        let mixed = m.panel().unwrap();
+        assert_eq!(mixed["rows"].as_array().unwrap().len(), 2);
+        assert!(m.call("start", Some(&a.key), None).is_err());
+        assert_eq!(fs::read(b.state.path().join("settings.json")).unwrap(), old);
     }
 
     #[test]

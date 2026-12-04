@@ -1,7 +1,7 @@
 //! Explicitly started channel worker. No trigger listens without local configuration.
 
 use crate::{
-    bridge::{Action, Bridge, GroupGrant, Inbound, Policy, Prepared, Reply, State},
+    bridge::{Action, Bridge, GroupGrant, Inbound, Policy, Prepared, Reply, State, WorkPhase},
     config::{Phase, StateDir},
     media::{Attachment, Delivery, IncomingPng, Kind, Origins},
     notifications::Notifications,
@@ -11,6 +11,7 @@ use crate::{
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
+    borrow::Cow,
     collections::HashSet,
     future::Future,
     io,
@@ -56,33 +57,19 @@ pub async fn run(
         .or(settings.host_port)
         .filter(|port| *port != 0)
         .ok_or_else(|| io::Error::other("expected an approved local task host"))?;
-    let origins = Origins::approved(&settings.media_origins)
-        .map_err(|_| io::Error::other("invalid media origin configuration"))?;
-    #[cfg(feature = "fixture")]
-    let origins = match (
-        settings.fixture_media_peer,
-        settings.fixture_media_ca.as_deref(),
-    ) {
-        (None, None) => origins,
-        (Some(peer), Some(ca)) if settings.fixture_peer.is_some() => origins
-            .with_fixture_tls(peer, ca)
-            .map_err(|_| io::Error::other("invalid local HTTPS fixture trust"))?,
-        _ => return Err(io::Error::other("incomplete local HTTPS fixture trust")),
-    };
-    let origins = Arc::new(origins);
+    let binding = state.channel_binding(&settings)?;
     let allowed = Scope {
         bot: settings.bot_id.clone(),
         user: settings.private_user.clone(),
         group: settings.allowed_group.clone(),
-        media_approved: !settings.media_origins.is_empty(),
+        binding: binding.clone(),
     };
     let group = allowed.group.as_ref().map(|chat_id| GroupGrant {
         chat_id: chat_id.to_owned(),
         senders: vec![allowed.user.clone()],
         shared: false,
     });
-    let owner_channel = state
-        .channel_binding(&settings)?
+    let owner_channel = binding
         .map(|binding| {
             // Only the elected background worker receives this from the host.
             // Never recover it from shared configuration or accept it from WeCom.
@@ -202,8 +189,24 @@ pub async fn run(
                                     }
                                 }
                                 CallbackKind::Png(media) if jobs.len() < MAX_CALLBACKS => {
-                                    if target.is_current() && let Ok(ticket) = bridge.prepare_png(&input) {
-                                        let job = handle_png(bridge.clone(), input, target, ticket, *media, origins.clone());
+                                    if !target.is_current() { continue }
+                                    // The local owner can allow or revoke an exact origin while
+                                    // online. Consult only after authenticating the callback and
+                                    // before any DNS resolution, download or model dispatch.
+                                    let origins = match allowed.media_origins(&state) {
+                                        Ok(Some(origins)) => origins,
+                                        _ => {
+                                            if refusals.len() < 4 {
+                                                let reason = if allowed.binding.is_some() && input.group.is_none() {
+                                                    "图片未下载。请在本机 /plugins 的企微机器人设置中允许图片来源，再重新发送。"
+                                                } else { "本机未允许图片来源，图片未下载。" };
+                                                queue_refusal(&mut refusals, &bridge, input, target, false, reason);
+                                            }
+                                            continue;
+                                        }
+                                    };
+                                    if let Ok(ticket) = bridge.prepare_png(&input) {
+                                        let job = handle_png(bridge.clone(), input, target, ticket, *media, origins);
                                         jobs.spawn(async move { let _writer = writer; job.await });
                                     }
                                 }
@@ -264,7 +267,7 @@ struct Scope {
     bot: String,
     user: String,
     group: Option<String>,
-    media_approved: bool,
+    binding: Option<String>,
 }
 
 enum CallbackKind {
@@ -280,6 +283,29 @@ struct Callback {
 }
 
 impl Scope {
+    fn media_origins(&self, state: &StateDir) -> io::Result<Option<Origins>> {
+        let s = state.settings()?;
+        if s.bot_id != self.bot
+            || s.private_user != self.user
+            || s.allowed_group != self.group
+            || state.channel_binding(&s)? != self.binding
+            || s.media_origins.is_empty()
+        {
+            return Ok(None);
+        }
+        let origins = Origins::approved(&s.media_origins)
+            .map_err(|_| io::Error::other("invalid local media origins"))?;
+        #[cfg(feature = "fixture")]
+        let origins = match (s.fixture_media_peer, s.fixture_media_ca.as_deref()) {
+            (None, None) => origins,
+            (Some(peer), Some(ca)) if s.fixture_peer.is_some() => origins
+                .with_fixture_tls(peer, ca)
+                .map_err(|_| io::Error::other("invalid local HTTPS fixture trust"))?,
+            _ => return Err(io::Error::other("incomplete local HTTPS fixture trust")),
+        };
+        Ok(Some(origins))
+    }
+
     fn parse(&self, wire: &Wire, generation: u64, frame: &Value) -> Option<Callback> {
         if frame["cmd"] != "aibot_msg_callback" {
             return None;
@@ -304,11 +330,23 @@ impl Scope {
         };
         let target = ReplyTarget::from_callback(wire, &self.bot, body, req, generation).ok()?;
         let (kind, text) = match body["msgtype"].as_str()? {
-            "text" => (
-                CallbackKind::Text,
-                body["text"]["content"].as_str()?.to_owned(),
-            ),
-            "image" | "mixed" if self.media_approved => {
+            "text" => {
+                let value = body["text"]["content"].as_str()?;
+                if value.trim().is_empty() {
+                    (
+                        CallbackKind::Unsupported("没有收到正文。请发一条文字消息。"),
+                        String::new(),
+                    )
+                } else if value.len() > crate::bridge::MAX_TEXT {
+                    (
+                        CallbackKind::Unsupported("消息太长，本条未提交。请分成几条发送。"),
+                        String::new(),
+                    )
+                } else {
+                    (CallbackKind::Text, value.to_owned())
+                }
+            }
+            "image" | "mixed" => {
                 match IncomingPng::from_message(target.scope(), body, std::time::Instant::now()) {
                     Ok(media) => {
                         let caption = media.caption().unwrap_or_default().to_owned();
@@ -320,12 +358,14 @@ impl Scope {
                     ),
                 }
             }
-            "image" | "mixed" => (
-                CallbackKind::Unsupported("本机未批准图片来源，未下载或提交附件。"),
+            "file" => (
+                CallbackKind::Unsupported(
+                    "目前不能从企微接收这个文件，未下载或提交。可直接发送需要处理的文字。",
+                ),
                 String::new(),
             ),
             _ => (
-                CallbackKind::Unsupported("不支持这种附件，未下载或提交。"),
+                CallbackKind::Unsupported("目前不能处理这类消息，未下载或提交。可改发文字。"),
                 String::new(),
             ),
         };
@@ -399,7 +439,7 @@ async fn handle_png(
     target: ReplyTarget,
     ticket: Prepared,
     media: IncomingPng,
-    origins: Arc<Origins>,
+    origins: Origins,
 ) -> Option<(Inbound, ReplyTarget, Reply)> {
     if !target.is_current() {
         return None;
@@ -465,6 +505,7 @@ async fn settle(
             bridge.observe(&inbound).await
         }
     };
+    let mut phases = None;
     if watch {
         // Don't flash a working indicator for an answer that's already available.
         // A slow read-only status check must not withhold the first visible update.
@@ -481,8 +522,13 @@ async fn settle(
         if reply.state == State::Working && bridge.begin_running_indicator(&admitted).ok()? {
             // Serial ACKs on the callback req_id. A rejected indicator cannot consume
             // the final result or cause a retry; an uncertain socket cannot be reused.
-            let delivery = target.stream(&id, &reply.text, false).await;
-            bridge.finish_running_indicator(&admitted, delivery).ok()?;
+            let delivery = target.stream(&id, crate::bridge::PROCESSING, false).await;
+            if delivery.is_ok() {
+                phases = Some((0, WorkPhase::Working));
+            }
+            bridge
+                .finish_indicator(&admitted, "stream_open", delivery)
+                .ok()?;
         }
     }
     let mut delay = Duration::from_millis(500);
@@ -497,6 +543,22 @@ async fn settle(
                 break;
             }
             reply = observed;
+            // Real stage transitions only, on the original bubble. Budgeted
+            // independently of polls: repeated reads and ACK loss never retry.
+            const STEPS: [&str; 4] = ["stream_open", "stream_1", "stream_2", "stream_3"];
+            if let (Some((index, shown)), Some(next)) = (phases, reply.work_phase)
+                && shown != next
+                && index + 1 < STEPS.len()
+                && bridge
+                    .begin_phase_update(&reply, STEPS[index], STEPS[index + 1])
+                    .ok()?
+            {
+                let delivery = target.stream(&id, next.label(), false).await;
+                phases = delivery.is_ok().then_some((index + 1, next));
+                bridge
+                    .finish_indicator(&reply, STEPS[index + 1], delivery)
+                    .ok()?;
+            }
         } else {
             break;
         }
@@ -531,16 +593,42 @@ async fn settle(
     }
     let text = if watch && reply.state == State::Working && reply.text == crate::bridge::PROCESSING
     {
-        "任务仍在 WeCode 中处理，可在原会话发 /status 查看进度。"
-    } else if reply.text.len() <= STREAM_BYTES {
-        reply.text.as_str()
+        Cow::Borrowed("任务仍在 WeCode 中处理，可在原会话发 /status 查看进度。")
     } else {
-        "回复超过企微单条限额，请在 WeCode 中按原任务查看完整内容。"
+        visible_answer(&reply.text)
     };
-    let confirmed = target.stream(&id, text, true).await.is_ok();
+    let confirmed = target.stream(&id, &text, true).await.is_ok();
     let _ = bridge.finish_delivery(&reply, confirmed);
     // Picture observations use their own original-data identity; for long
     // images the authorized sender can query /status, not a text-only watch.
     (watch && image_sha.is_none() && confirmed && reply.state == State::Working)
         .then_some((inbound, target, admitted))
+}
+
+// WeCom limits the entire cumulative text by bytes, not displayed characters.
+// Keep a useful part of a long answer; its original in WeCode is unchanged.
+fn visible_answer(text: &str) -> Cow<'_, str> {
+    if text.len() <= STREAM_BYTES {
+        return Cow::Borrowed(text);
+    }
+    let suffix = "\n\n… 此处显示了部分回复，完整内容可在 WeCode 的这段会话中查看。";
+    let end = text.floor_char_boundary(STREAM_BYTES - suffix.len());
+    Cow::Owned(format!("{}{suffix}", &text[..end]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn oversized_answer_keeps_its_visible_prefix_within_the_wire_budget() {
+        let fits = "A".repeat(STREAM_BYTES);
+        assert!(matches!(visible_answer(&fits), Cow::Borrowed(_)));
+        let original = format!("观察结果：{}", "🦩中".repeat(STREAM_BYTES / 4));
+        let reply = visible_answer(&original);
+        let (prefix, notice) = reply.split_once("\n\n").unwrap();
+        assert!(reply.len() <= STREAM_BYTES && reply.len() >= STREAM_BYTES - 3);
+        assert!(original.starts_with(prefix) && prefix.starts_with("观察结果："));
+        assert!(notice.contains("部分回复"));
+    }
 }

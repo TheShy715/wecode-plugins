@@ -295,12 +295,13 @@ impl Ledger {
         )?;
         Ok(())
     }
-    pub fn model_unavailable(&self, key: &str) -> Result<()> {
+    pub fn rejected_before_admission(&self, key: &str, reason: &'static str) -> Result<()> {
         self.tx(|t| {
             if t.execute(
-                "UPDATE bot_inbox SET state='model_unavailable' WHERE event=?1 AND state='sending' AND task IS NULL",
-                [key],
-            )? == 1 {
+                "UPDATE bot_inbox SET state=?2 WHERE event=?1 AND state='sending' AND task IS NULL",
+                params![key, reason],
+            )? == 1
+            {
                 // The host rejected before reserving an input. Keep the result
                 // for original-ID replay, but restore the prior valid context head.
                 t.execute(
@@ -356,6 +357,25 @@ impl Ledger {
                AND NOT EXISTS(SELECT 1 FROM bot_delivery WHERE event=?1)
              ON CONFLICT(event,phase) DO NOTHING",
             params![event, task],
+        )? == 1)
+    }
+    /// Serialize each intermediate frame after a confirmed predecessor, and
+    /// recheck Stop and settlement even if reading the host raced a control.
+    pub fn begin_phase_update(
+        &self,
+        event: &str,
+        task: &str,
+        previous: &str,
+        step: &str,
+    ) -> Result<bool> {
+        Ok(self.conn()?.execute(
+            "INSERT INTO bot_delivery(event,phase,status)
+             SELECT event,?4,'sending' FROM bot_inbox WHERE event=?1 AND task=?2
+               AND action='submit' AND state='working' AND stop=0
+               AND EXISTS(SELECT 1 FROM bot_delivery WHERE event=?1 AND phase=?3 AND status='confirmed')
+               AND NOT EXISTS(SELECT 1 FROM bot_delivery WHERE event=?1 AND phase IN ('final','progress','stop_close'))
+             ON CONFLICT(event,phase) DO NOTHING",
+            params![event, task, previous, step],
         )? == 1)
     }
     pub fn has_running_indicator(&self, event: &str) -> Result<bool> {
@@ -438,5 +458,49 @@ impl Ledger {
                 Some(_) => Err(BridgeError::Host),
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod stage_tests {
+    use super::*;
+
+    #[test]
+    fn each_phase_requires_a_confirmed_predecessor_and_the_same_live_task() {
+        let dir = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+        let db = Ledger::open(&dir.path().join("events.sqlite")).unwrap();
+        let k = Key {
+            scope: "owner".into(),
+            event: "one".into(),
+            digest: "body".into(),
+            generation: "gen".into(),
+        };
+        db.admit(&k, Action::Submit, 0, false).unwrap();
+        db.save_task(&k.event, "original", State::Working).unwrap();
+        let step = |previous, next| {
+            db.begin_phase_update(&k.event, "original", previous, next)
+                .unwrap()
+        };
+        assert!(db.begin_running_indicator(&k.event, "original").unwrap());
+        assert!(!step("stream_open", "stream_1"));
+        db.set_delivery_status(&k.event, "stream_open", "confirmed")
+            .unwrap();
+        assert!(
+            !db.begin_phase_update(&k.event, "other", "stream_open", "stream_1")
+                .unwrap()
+        );
+        assert!(step("stream_open", "stream_1"));
+        assert!(!step("stream_open", "stream_1"));
+        db.set_delivery_status(&k.event, "stream_1", "unknown")
+            .unwrap();
+        assert!(!step("stream_1", "stream_2"));
+        let stop = Key {
+            scope: "owner".into(),
+            event: "stop".into(),
+            digest: "stop".into(),
+            generation: "gen".into(),
+        };
+        db.admit(&stop, Action::Stop, 0, false).unwrap();
+        assert!(!step("stream_open", "stream_2"));
     }
 }

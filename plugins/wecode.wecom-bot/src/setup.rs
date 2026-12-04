@@ -33,16 +33,23 @@ pub(crate) enum Mode {
     Manual,
     Advanced,
     ExistingProject,
+    OwnerMedia,
 }
 
-pub(crate) fn select(has_existing: bool) -> io::Result<Mode> {
-    choose(io::stdin().lock(), io::stderr().lock(), has_existing)
+pub(crate) fn select(has_existing: bool, has_owner: bool) -> io::Result<Mode> {
+    choose(
+        io::stdin().lock(),
+        io::stderr().lock(),
+        has_existing,
+        has_owner,
+    )
 }
 
 fn choose(
     mut input: impl io::BufRead,
     mut output: impl io::Write,
     has_existing: bool,
+    has_owner: bool,
 ) -> io::Result<Mode> {
     writeln!(
         output,
@@ -51,7 +58,16 @@ fn choose(
     if has_existing {
         writeln!(output, "4  已配对机器人：查看或启用工作区（不用重新扫码）")?;
     }
-    let choices = if has_existing { "1/2/3/4" } else { "1/2/3" };
+    if has_owner {
+        writeln!(output, "5  已配对机器人：管理图片来源")?;
+    }
+    let choices = if has_owner {
+        "1/2/3/4/5"
+    } else if has_existing {
+        "1/2/3/4"
+    } else {
+        "1/2/3"
+    };
     let mut choice = String::new();
     loop {
         write!(output, "输入一个数字后按 Enter [{choices}，默认 1]：")?;
@@ -65,6 +81,7 @@ fn choose(
             "2" | "２" => return Ok(Mode::Manual),
             "3" | "３" => return Ok(Mode::Advanced),
             "4" | "４" if has_existing => return Ok(Mode::ExistingProject),
+            "5" | "５" if has_owner => return Ok(Mode::OwnerMedia),
             _ => writeln!(output, "只输入一个数字：{choices}。")?,
         }
     }
@@ -91,7 +108,9 @@ pub(crate) fn basic(
     let supplied = match mode {
         Mode::Scan => None,
         Mode::Manual => Some(manual()?),
-        Mode::Advanced | Mode::ExistingProject => return Err(error("无效的基本配置模式。")),
+        Mode::Advanced | Mode::ExistingProject | Mode::OwnerMedia => {
+            return Err(error("无效的基本配置模式。"));
+        }
     };
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -255,21 +274,21 @@ mod tests {
     fn menu_accepts_fullwidth_and_reprompts_after_multiple_digits() {
         let mut output = Vec::new();
         assert_eq!(
-            choose("123\n２\n".as_bytes(), &mut output, false).unwrap(),
+            choose("123\n２\n".as_bytes(), &mut output, false, false).unwrap(),
             Mode::Manual
         );
         let output = String::from_utf8(output).unwrap();
         assert!(output.contains("只输入一个数字"));
         assert_eq!(output.matches("输入一个数字后按 Enter").count(), 2);
         assert_eq!(
-            choose(b"\n".as_slice(), io::sink(), false).unwrap(),
+            choose(b"\n".as_slice(), io::sink(), false, false).unwrap(),
             Mode::Scan
         );
         assert_eq!(
-            choose("３\n".as_bytes(), io::sink(), false).unwrap(),
+            choose("３\n".as_bytes(), io::sink(), false, false).unwrap(),
             Mode::Advanced
         );
-        assert!(choose(b"".as_slice(), io::sink(), false).is_err());
+        assert!(choose(b"".as_slice(), io::sink(), false, false).is_err());
     }
 
     #[tokio::test]

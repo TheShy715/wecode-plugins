@@ -206,7 +206,10 @@ async fn real_references_across_turns_status_replay_and_lost_ack() {
     assert_eq!(r.event, r1.event);
     assert!(!b.begin_delivery(&r).unwrap());
     let status = inbound("status", "/status");
-    assert_eq!(b.handle(&status).await.unwrap().task, r1.task);
+    let status_reply = b.handle(&status).await.unwrap();
+    assert_eq!(status_reply.task, r1.task);
+    assert_eq!(status_reply.text, "已完成。\noriginal output 1");
+    assert!(!status_reply.text.contains(r1.task.as_deref().unwrap()));
     let second = b.handle(&inbound("two", "correction")).await.unwrap();
     assert_ne!(second.task, r1.task);
     assert_eq!(

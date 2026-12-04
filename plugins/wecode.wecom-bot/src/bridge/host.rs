@@ -31,10 +31,15 @@ pub(super) struct Task {
     pub state: State,
     pub text: String,
     pub exportable: bool,
+    pub work_phase: Option<super::WorkPhase>,
 }
 pub(super) enum Fault {
     Rejected,
     ModelUnavailable,
+    ConversationBusy,
+    ModelRefusesImages,
+    InvalidImage,
+    ImageUpgradeNeeded,
     Uncertain,
 }
 async fn json_body(mut r: Response, max: usize) -> Result<Value, BridgeError> {
@@ -220,9 +225,6 @@ impl Host {
         image: bool,
     ) -> Result<Route<'_>, BridgeError> {
         if direct && let Some(channel) = &self.native {
-            if image {
-                return Err(BridgeError::UnsupportedImage);
-            }
             return Ok(Route::Ordinary(channel));
         }
         let api = self.interface(db, true).await?;
@@ -242,7 +244,7 @@ impl Host {
     ) -> Result<Task, Fault> {
         match route {
             Route::Ordinary(channel) => channel
-                .send(self, context, event, text)
+                .send(self, context, event, text, png)
                 .await
                 .map(native::NativeTask::stored),
             Route::A2a(api) => self.send_a2a(api, event, context, text, png).await,
@@ -336,7 +338,7 @@ fn task(v: &Value, ctx: &str, wanted: Option<&str>) -> Result<Task, Fault> {
             (
                 State::Completed,
                 if result.is_empty() {
-                    "已完成，宿主没有返回文本产物。".into()
+                    "已完成，可在 WeCode 中查看结果。".into()
                 } else {
                     result
                 },
@@ -352,9 +354,10 @@ fn task(v: &Value, ctx: &str, wanted: Option<&str>) -> Result<Task, Fault> {
             State::Canceled,
             "任务已停止；已发生的外部操作不保证回滚。".into(),
         ),
-        Some("TASK_STATE_FAILED" | "TASK_STATE_REJECTED") => {
-            (State::Failed, "宿主报告任务失败或拒绝。".into())
-        }
+        Some("TASK_STATE_FAILED" | "TASK_STATE_REJECTED") => (
+            State::Failed,
+            "任务未能完成，请在 WeCode 中查看详情。".into(),
+        ),
         _ => return Err(Fault::Uncertain),
     };
     Ok(Task {
@@ -362,5 +365,6 @@ fn task(v: &Value, ctx: &str, wanted: Option<&str>) -> Result<Task, Fault> {
         state,
         text,
         exportable,
+        work_phase: None,
     })
 }

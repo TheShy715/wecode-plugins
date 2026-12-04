@@ -24,6 +24,10 @@ from owner_workspace_ui import accepted, choose, close_private_windows
 
 QUERY = "Read owner-probe.txt"
 FOLLOW = "Which file did you just read?"
+PUBLIC_FOLLOW_PREFIX = "Previous file was "
+LOCAL_QUERY = "Only here: read local-probe.txt PRIVATE-LOCAL-INPUT"
+LOCAL_TOOL = "PRIVATE-LOCAL-TOOL-OUTPUT"
+LOCAL_ANSWER = "PRIVATE-LOCAL-ANSWER"
 
 
 class FixedModel(http.server.BaseHTTPRequestHandler):
@@ -36,7 +40,18 @@ class FixedModel(http.server.BaseHTTPRequestHandler):
         user = next(message["content"] for message in reversed(messages) if message["role"] == "user")
         tools = {tool["function"]["name"] for tool in request.get("tools", [])}
         self.server.requests.append((user, tools))
-        if user == QUERY and messages[-1]["role"] != "tool":
+        if user == LOCAL_QUERY:
+            assert "read" in tools
+            if messages[-1]["role"] != "tool":
+                message = {"role": "assistant", "tool_calls": [{"id": "local-read",
+                    "type": "function", "function": {"name": "read",
+                    "arguments": dumped({"path": "local-probe.txt"})}}]}
+                finish = "tool_calls"
+            else:
+                assert LOCAL_TOOL in dumped(messages[-1]["content"])
+                message = {"role": "assistant", "content": LOCAL_ANSWER}
+                finish = "stop"
+        elif user == QUERY and messages[-1]["role"] != "tool":
             assert "read" in tools and "inventory_count" not in tools
             self.server.first_model_entered.set()
             assert self.server.reply_to_first_model.wait(timeout=12), "test failed to release the fixed model"
@@ -51,10 +66,13 @@ class FixedModel(http.server.BaseHTTPRequestHandler):
                 text = "Verified " + marker.group()
             else:
                 assert user == FOLLOW
+                raw = dumped(request)
+                assert all(marker not in raw for marker in
+                           ("PRIVATE-LOCAL-INPUT", LOCAL_TOOL, LOCAL_ANSWER, "local-probe.txt")), raw
                 original, = (m["content"] for m in messages if m["role"] == "user" and m["content"] == QUERY)
                 assert any(m["role"] == "assistant" and "Verified OWNER-PROJECT-" in dumped(m.get("content"))
                            for m in messages)
-                text = original.removeprefix("Read ")
+                text = PUBLIC_FOLLOW_PREFIX + original.removeprefix("Read ") + "."
             message = {"role":"assistant","content":text}
             finish = "stop"
         data = dumped({"id":"fixed","choices":[{"index":0,"message":message,"finish_reason":finish}]}).encode()
@@ -72,6 +90,7 @@ async def check(root, options):
     project.mkdir()
     marker = "OWNER-PROJECT-" + os.urandom(5).hex()
     (project / "owner-probe.txt").write_text(marker + "\n")
+    (project / "local-probe.txt").write_text(LOCAL_TOOL + "\n")
     env = {k: v for k, v in os.environ.items() if k in {"PATH", "LANG", "TMPDIR", "LC_ALL"}}
     env.update(HOME=str(home), TERM="xterm-256color", PYTHONDONTWRITEBYTECODE="1")
     kit = json.loads(subprocess.check_output([options.launcher, "plugin-kit"], env=env))
@@ -84,7 +103,17 @@ async def check(root, options):
     peer = Synthetic()
     wire = await asyncio.start_server(peer.conn, "127.0.0.1", 0)
     tui = None
+    browser = None
     started = False
+
+    async def browser_signal(name):
+        deadline = asyncio.get_running_loop().time() + 35
+        while not (root / name).exists():
+            assert browser.returncode is None, (
+                await browser.communicate())[1].decode(errors="replace")
+            assert asyncio.get_running_loop().time() < deadline, name
+            await asyncio.sleep(.08)
+
     try:
         port = wire.sockets[0].getsockname()[1]
         app, profile, daemon, seal, base = binary_setup(root, options.fixture_bin, launcher, model, port, env, seed=False)
@@ -99,13 +128,17 @@ async def check(root, options):
         write(settings, dict(version=1,bot_id=BOT,secret=DUMMY,private_user=MEMBER,
                             notify_completion=True,fixture_peer=f"127.0.0.1:{port}"))
         settings.chmod(0o600)
-        await tui.wait(label(BOT))
+        await tui.wait(label(BOT, legacy=True))
         await choose(tui, project)
         assert accepted(root)[0][1] == str(project.resolve())
         api(base, "/api/tasks", {"instance":"local","task":"bot-management"})
+        command_sequence = 0
+
         def command(op):
+            nonlocal command_sequence
+            command_sequence += 1
             response = api(base, "/api/tasks/local/bot-management/commands",
-                {"id":"ordinary-owner-"+op,"name":PKG+"::wecom-bot."+op,"input":{}})
+                {"id":f"ordinary-owner-{op}-{command_sequence}","name":PKG+"::wecom-bot."+op,"input":{}})
             assert response["status"] == "succeeded", (op,response)
             return response["value"]
         started = True
@@ -124,15 +157,53 @@ async def check(root, options):
         assert peer.posts["req-first"] == [opened, first]
         assert first["stream"] == {"id": opened["stream"]["id"], "finish": True,
                                    "content": "Verified " + marker}
+        first_session, = command("status")["sessions"]
+        if options.browser_probe:
+            spec = root / "web-fixture.json"
+            write(spec, dict(base=base, fixture="ordinary-owner-alternation-v1", sync=str(root),
+                             firstReply="Verified " + marker, localReply=LOCAL_ANSWER,
+                             finalReply=PUBLIC_FOLLOW_PREFIX + "owner-probe.txt.",
+                             artifacts=str(options.artifacts) if options.artifacts else None))
+            browser = await asyncio.create_subprocess_exec(
+                "node", str(options.browser_probe), str(spec),
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+            await browser_signal("browser-ready")
+        if options.alternation:
+            # Run the real local tools turn in the original conversation and wait for
+            # settlement before trying another channel turn. No direct ledger writes.
+            await tui.select(label(BOT, legacy=True), key="Tab")
+            if options.artifacts:
+                (options.artifacts / "ordinary-management-tui.txt").write_text(tui.screen())
+            await tui.select("私聊")
+            await tui.wait("Verified " + marker)
+            frames = {key: len(value) for key, value in peer.posts.items()}
+            notices = len(peer.notices)
+            tui.text(LOCAL_QUERY)
+            await tui.wait(LOCAL_ANSWER)
+            assert {key: len(value) for key, value in peer.posts.items()} == frames
+            assert len(peer.notices) == notices
+            assert len(model.requests) == 4
+            if browser:
+                await browser_signal("browser-saw-local")
+        expected_requests = 5 if options.alternation else 3
         await peer.emit("more", FOLLOW)
         second = await peer.result("more")
-        assert second["stream"]["content"] == "owner-probe.txt"
+        assert second["stream"]["content"] == PUBLIC_FOLLOW_PREFIX + "owner-probe.txt.", second["stream"]["content"]
+        if options.alternation:
+            await tui.wait(second["stream"]["content"], limit=20)
+        web = None
+        if browser:
+            await browser_signal("browser-complete")
+            out, error = await browser.communicate()
+            assert browser.returncode == 0, error.decode(errors="replace")
+            web = json.loads(out)
         await peer.emit("more", FOLLOW, req="duplicate")
         await peer.emit("barrier", "/status")
         await peer.result("barrier")
-        assert len(model.requests) == 3 and "req-wrong" not in peer.posts and "duplicate" not in peer.posts
+        assert len(model.requests) == expected_requests and "req-wrong" not in peer.posts and "duplicate" not in peer.posts
         session, = command("status")["sessions"]
         assert session["mode"] == "tools" and session["threadId"] and session["runId"]
+        assert session["threadId"] == first_session["threadId"]
         query = urlencode(dict(navigation="true", summary="false", saved_replay="true",
                                terminal_tool_hints="true", tool_batch_links="true",
                                expected_working_directory=str(project.resolve())))
@@ -144,20 +215,30 @@ async def check(root, options):
         assert saved["threadId"] == session["threadId"] and saved["runId"] == session["runId"]
         assert saved["project"]["workingDirectory"] == str(project.resolve())
         assert saved["project"]["matchesCurrent"] is True and saved["savedToolsReplayVersion"] == 1
-        await tui.select(label(BOT))
+        if options.alternation:
+            assert LOCAL_ANSWER in dumped(saved["entries"])
+            assert "Verified " + marker in dumped(saved["entries"])
+            await open_plugins(tui)
+        await tui.select(label(BOT, legacy=True))
         await tui.select("私聊")
         await tui.wait("Verified "+marker)
-        assert len(model.requests) == 3
+        assert len(model.requests) == expected_requests
         command("stop")
         await peer.wait(lambda: peer.active is None,"owner connection stopped")
         started = False
         return dict(installed_package=seal, macos_app_sha256=sha(app), ordinary_tools=True,
                     foreground_project_read=True, second_request_used_original_context=True,
                     original_project_verified_by_history=True, original_conversation_opened_in_tui=True,
-                    ingress_model_requests=3, duplicate_extra_requests=0, unauthorized_replies=0,
+                    model_requests=expected_requests, local_turn_completed=options.alternation,
+                    channel_after_local=options.alternation, private_payload_excluded=options.alternation,
+                    existing_tui_followed_latest=options.alternation,
+                    cold_history_extra_requests=0, duplicate_extra_requests=0, unauthorized_replies=0,
                     first_working_reply_ms=working_ms, working_and_final_on_same_stream=True,
-                    real_wecom=False, real_model=False)
+                    web=web, real_wecom=False, real_model=False)
     finally:
+        if browser and browser.returncode is None:
+            browser.terminate()
+            await browser.wait()
         model.reply_to_first_model.set()
         if started:
             try:
@@ -176,8 +257,22 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--launcher", default="wecode")
     parser.add_argument("--fixture-bin", type=Path, required=True)
+    parser.add_argument("--alternation", action="store_true",
+                        help="require a completed local tool turn between channel messages")
+    parser.add_argument("--browser-probe", type=Path,
+                        help="path to installed-ordinary-follow.mjs in the WeCode checkout")
+    parser.add_argument("--artifacts", type=Path, help="optional screenshot directory for the synthetic journey")
     options = parser.parse_args()
+    if options.browser_probe:
+        if not options.alternation:
+            parser.error("--browser-probe requires --alternation")
+        options.browser_probe = options.browser_probe.resolve(strict=True)
+    if options.artifacts:
+        if not options.browser_probe:
+            parser.error("--artifacts requires --browser-probe")
+        options.artifacts = options.artifacts.resolve()
+        options.artifacts.mkdir(parents=True, exist_ok=True)
     options.fixture_bin = options.fixture_bin.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="wecode-ordinary-owner-") as scratch:
-        result = asyncio.run(asyncio.wait_for(check(Path(scratch).resolve(), options), 125))
+        result = asyncio.run(asyncio.wait_for(check(Path(scratch).resolve(), options), 185))
     print(json.dumps(result,ensure_ascii=False))
