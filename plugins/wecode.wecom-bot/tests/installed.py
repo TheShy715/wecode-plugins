@@ -183,10 +183,12 @@ class Synthetic:
         finally:
             if self.active is w:self.active=None
             self.clients.discard(w);w.close()
-    async def emit(self,msg,text,req=None,group=None,sender=MEMBER,image=False):
+    async def emit(self,msg,text,req=None,group=None,sender=MEMBER,image=False,file=False):
         req=req or "req-"+msg
         body={"aibotid":BOT,"from":{"userid":sender},"msgid":msg,"chattype":"group" if group else "single",
               "msgtype":"text","text":{"content":text},"create_time":int(time.time())}
+        if file:
+            del body["text"];body.update(msgtype="file",file={"url":MEDIA+"/asset","aeskey":TEST_KEY,"filename":"not-opened.bin"})
         if image:
             del body["text"];body.update(msgtype="mixed",mixed={"msg_item":[{"msgtype":"image","image":{"url":MEDIA+"/asset","aeskey":TEST_KEY}},{"msgtype":"text","text":{"content":text}}]})
         if group:body["chatid"]=group
@@ -288,6 +290,10 @@ async def exercise(root,args):
         await ws.emit("two",FOLLOW);assert "earlier" in (await ws.result("two"))["stream"]["content"]
         await ws.emit("group",GROUP,group=ROOM);assert (await ws.result("group"))["stream"]["content"]=="Room task complete."
         if media:
+            await ws.emit("unsupported","",group=ROOM,file=True)
+            refusal=(await ws.result("unsupported"))["stream"];assert refusal["finish"] and "未下载或提交" in refusal["content"]
+            await ws.emit("unsupported","",req="duplicate-refusal",group=ROOM,file=True)
+            await ws.emit("unsupported","changed to task",req="refusal-to-task",group=ROOM)
             await ws.emit("bad-tile",TILE,group="unapproved.room",image=True)
             await ws.emit("bad-sender-tile",TILE,group=ROOM,sender="unapproved.member",image=True)
             await ws.emit("tile",TILE,group=ROOM,image=True)
@@ -322,14 +328,14 @@ async def exercise(root,args):
             await ws.emit("tile",TILE,req="duplicate-cold-tile",group=ROOM,image=True)
             await ws.emit("image-barrier","/status",group=ROOM);await ws.result("image-barrier")
             assert media.fetches==3 and len(model.images)==1 and len(model.requests)==calls
-            assert not any(x in ws.posts for x in ["req-bad-tile","req-bad-sender-tile","conflicting-tile","duplicate-cold-tile"])
+            assert not any(x in ws.posts for x in ["req-bad-tile","req-bad-sender-tile","conflicting-tile","duplicate-cold-tile","duplicate-refusal","refusal-to-task"])
         command("stop",5);await ws.wait(lambda:ws.active is None,"final stop");assert ws.notices==[]
         return {"evidence":"installed scoped bot, synthetic WeCom and fixed HTTP model","host_app_sha256":sha(app),"launcher_sha256":sha(launcher),
             "fixture_author_sha256":sha(args.fixture_bin),"installed_author_seal":seal,"model_http_requests":calls,"model_tool_lists":[names for _,names in model.requests],
             "verified_artifact":{"stock":13,"records":3},"physical_tool_writes":len(baseline_effects),"acked_file_bytes":len(ws.chunks),
             "websocket_subscriptions":ws.auths,"denied_remote_tasks":0,"private_group_contexts_separate":True,"public_task_get_cold_equal":cold==read,
             "late_response_delivered":False,"cold_redelivery_extra_requests":0,"real_wecom":False,"real_model":False,
-            **({"tls_synthetic_original_downloads":media.fetches,"fixed_model_image_receipts":model.images,"cold_image_exact_receipt":True} if media else {})}
+            **({"terminal_refusal_wire_count":len(ws.posts["req-unsupported"]),"terminal_refusal_redelivery_extra_model":0,"tls_synthetic_original_downloads":media.fetches,"fixed_model_image_receipts":model.images,"cold_image_exact_receipt":True} if media else {})}
     finally:
         model.release.set()
         if host and host.poll() is None:

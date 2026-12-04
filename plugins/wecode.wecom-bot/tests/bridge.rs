@@ -582,3 +582,31 @@ async fn png_admission_uses_real_bytes_and_caption_without_authorizing_text_comm
     assert_eq!(parts.as_array().unwrap().len(), 2);
     assert_eq!(parts[0]["text"], "/stop");
 }
+
+#[tokio::test]
+async fn terminal_wire_refusal_is_once_even_after_cold_replay_never_claiming_soft_busy_controls() {
+    let dir = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+    let db = dir.path().join("j");
+    let p = Peer::new().await;
+    let b = Bridge::open(&db, &p.base, policy()).unwrap();
+    let remote = inbound("busy", "work");
+    assert!(b.begin_channel_refusal(&remote, true).unwrap());
+    let mut other = inbound("busy", "altered");
+    other.group = Some("g".into());
+    assert!(b.finish_channel_refusal(&other, true).is_err());
+    b.finish_channel_refusal(&remote, false).unwrap(); // peer may have received it; ACK lost
+    drop(b);
+    let b = Bridge::open(&db, &p.base, policy()).unwrap();
+    assert!(!b.begin_channel_refusal(&remote, true).unwrap());
+    assert_eq!(b.handle(&remote).await.unwrap_err(), BridgeError::Conflict);
+    let stop = inbound("stop", "/stop");
+    assert!(!b.begin_channel_refusal(&stop, true).unwrap());
+    p.log.lock().unwrap().working = true;
+    let task = inbound("task", "do work");
+    assert_eq!(b.handle(&task).await.unwrap().state, State::Working);
+    assert!(!b.begin_channel_refusal(&task, true).unwrap()); // cannot replace already admitted work
+    assert_eq!(b.handle(&stop).await.unwrap().state, State::Canceled);
+    let caption = inbound("image", "/stop");
+    assert!(b.begin_channel_refusal(&caption, false).unwrap()); // actual image is never control
+    assert_eq!(p.log.lock().unwrap().sends.len(), 1);
+}

@@ -207,6 +207,22 @@ impl Ledger {
             Self::lookup(t, &k.event)?.ok_or(BridgeError::Storage)
         })
     }
+    /// A refusal must never replace a task, change this scope's current task, or turn a retried
+    /// callback into work after it has already been told "not submitted".
+    pub fn reserve_refusal(&self, k: &Key) -> Result<bool> {
+        self.tx(|t| {
+            if Self::lookup(t, &k.event)?.is_some() {
+                return Ok(false);
+            }
+            let initial=hash("ctx", &[&k.scope,"initial"]);
+            t.execute("INSERT OR IGNORE INTO bot_scopes(scope,context) VALUES(?1,?2)",params![k.scope,initial])?;
+            t.execute("INSERT INTO bot_inbox(event,scope,digest,origin_generation,context,action,state)
+                       SELECT ?1,scope,?2,?3,context,'submit','declined' FROM bot_scopes WHERE scope=?4",
+                       params![k.event,k.digest,k.generation,k.scope])?;
+            t.execute("INSERT INTO bot_delivery(event,phase,status) VALUES(?1,'refusal','sending')",[&k.event])?;
+            Ok(true)
+        })
+    }
     pub fn lost_send(&self, key: &str, definite: bool) -> Result<()> {
         self.conn()?.execute(
             "UPDATE bot_inbox SET state=?2 WHERE event=?1 AND state='sending'",

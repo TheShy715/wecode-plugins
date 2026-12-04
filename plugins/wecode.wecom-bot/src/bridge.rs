@@ -223,15 +223,16 @@ impl Bridge {
         self.key_for(v, false)
     }
     fn key_for(&self, v: &Inbound, png: bool) -> Result<Key, BridgeError> {
+        if v.text.len() > 16 * 1024 || (!png && v.text.trim().is_empty()) {
+            return Err(BridgeError::Invalid);
+        }
+        self.bound_key(v, Some(&v.text))
+    }
+    fn bound_key(&self, v: &Inbound, content: Option<&str>) -> Result<Key, BridgeError> {
         if v.bot != self.policy.bot {
             return Err(BridgeError::Denied);
         }
-        if !valid_id(&v.sender)
-            || !valid_id(&v.msgid)
-            || !valid_id(&v.generation)
-            || (!png && v.text.trim().is_empty())
-            || v.text.len() > 16 * 1024
-        {
+        if !valid_id(&v.sender) || !valid_id(&v.msgid) || !valid_id(&v.generation) {
             return Err(BridgeError::Invalid);
         }
         let (mode, room, owner) = if let Some(g) = v.group.as_deref() {
@@ -257,7 +258,10 @@ impl Bridge {
         let scope = hash("scope", &[&self.policy.instance, &v.bot, mode, room, owner]);
         // Same event ID cannot be repurposed across scopes/senders or on reconnect. Never hash req_id or socket epoch into event.
         let event = hash("event", &[&self.policy.instance, &v.bot, &v.msgid]);
-        let digest = hash("body", &[&scope, &v.sender, &v.text]);
+        let digest = match content {
+            Some(text) => hash("body", &[&scope, &v.sender, text]),
+            None => hash("refusal", &[&scope, &v.sender]),
+        };
         Ok(Key {
             scope,
             event,
@@ -553,6 +557,30 @@ impl Bridge {
             kind: Action::stored(&row.action).expect("private action"),
             exportable: false,
         }
+    }
+    /// Freeze an unadmitted callback before sending its terminal refusal. A retry of a
+    /// busy control must still reach the original task; no refusal is sent or saved for it.
+    pub fn begin_channel_refusal(
+        &self,
+        input: &Inbound,
+        is_text: bool,
+    ) -> Result<bool, BridgeError> {
+        let k = self.bound_key(input, None)?;
+        if is_text && Action::parse(&input.text) != Action::Submit {
+            return Ok(false);
+        }
+        self.db.reserve_refusal(&k)
+    }
+    pub fn finish_channel_refusal(
+        &self,
+        input: &Inbound,
+        confirmed: bool,
+    ) -> Result<(), BridgeError> {
+        let k = self.bound_key(input, None)?;
+        if self.db.original(&k)?.is_none() {
+            return Err(BridgeError::Conflict);
+        }
+        self.db.finish_delivery(&k.event, "refusal", confirmed)
     }
     /// Claim the wire intent *before* sending. A lost ACK remains claimed after cold restart.
     pub fn begin_delivery(&self, r: &Reply) -> Result<bool, BridgeError> {

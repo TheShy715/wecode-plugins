@@ -177,7 +177,7 @@ pub async fn run(
                                             worker.spawn(handle(bridge.clone(), input, target, ticket));
                                         }
                                     } else if refusals.len() < 4 {
-                                        refusals.spawn(refuse(target, BUSY));
+                                        queue_refusal(&mut refusals, &bridge, input, target, true, BUSY);
                                     }
                                 }
                                 CallbackKind::Png(media) if jobs.len() < MAX_CALLBACKS => {
@@ -186,10 +186,10 @@ pub async fn run(
                                     }
                                 }
                                 CallbackKind::Png(_) if refusals.len() < 4 => {
-                                    refusals.spawn(refuse(target, BUSY));
+                                    queue_refusal(&mut refusals, &bridge, input, target, false, BUSY);
                                 }
                                 CallbackKind::Unsupported(reason) if refusals.len() < 4 => {
-                                    refusals.spawn(refuse(target, reason));
+                                    queue_refusal(&mut refusals, &bridge, input, target, false, reason);
                                 }
                                 _ => {}
                             }
@@ -302,10 +302,40 @@ impl Scope {
     }
 }
 
-async fn refuse(target: ReplyTarget, reason: &'static str) {
+fn queue_refusal(
+    refusals: &mut JoinSet<()>,
+    bridge: &Arc<Bridge>,
+    input: Inbound,
+    target: ReplyTarget,
+    is_text: bool,
+    reason: &'static str,
+) {
+    if target.is_current() && bridge.begin_channel_refusal(&input, is_text).ok() == Some(true) {
+        refusals.spawn(send_refusal(bridge.clone(), input, target, reason));
+    }
+}
+
+async fn send_refusal(
+    bridge: Arc<Bridge>,
+    input: Inbound,
+    target: ReplyTarget,
+    reason: &'static str,
+) {
     let key = format!("refusal:{}", target.scope().event());
     let id = format!("{:x}", Sha256::digest(key.as_bytes()));
-    let _ = target.stream(&id, reason, true).await;
+    let confirmed = target.stream(&id, reason, true).await.is_ok();
+    let _ = bridge.finish_channel_refusal(&input, confirmed);
+}
+
+async fn refuse_png(
+    bridge: Arc<Bridge>,
+    input: Inbound,
+    target: ReplyTarget,
+    reason: &'static str,
+) {
+    if target.is_current() && bridge.begin_channel_refusal(&input, false).ok() == Some(true) {
+        send_refusal(bridge, input, target, reason).await;
+    }
 }
 
 async fn handle(
@@ -334,7 +364,13 @@ async fn handle_png(
     }
     let Ok(media) = media.fetch(target.scope(), &origins).await else {
         drop(ticket);
-        refuse(target, "无法安全取得合规的原始 PNG，图片没有交给模型。").await;
+        refuse_png(
+            bridge,
+            inbound,
+            target,
+            "无法安全取得合规的原始 PNG，图片没有交给模型。",
+        )
+        .await;
         return None;
     };
     let (caption, bytes, digest) = media.parts_for(target.scope()).ok()?;
@@ -350,7 +386,9 @@ async fn handle_png(
             crate::bridge::BridgeError::UnsupportedHost
             | crate::bridge::BridgeError::UnsupportedImage,
         ) => {
-            refuse(
+            refuse_png(
+                bridge,
+                inbound,
                 target,
                 "当前 WeCode 没有可用的图片任务入口，图片未交给模型。",
             )
