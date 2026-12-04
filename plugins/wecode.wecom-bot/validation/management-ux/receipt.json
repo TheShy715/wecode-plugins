@@ -1,0 +1,118 @@
+{
+  "baseline_failure": {
+    "fixture_plugin_sha256": "74aa69732975d976f7f31f80c2a5357667a5a8c74664ff3d2b3ab08a7f734014",
+    "invalid_test_ledger_observed": "未绑定工作区 · 等待首次消息",
+    "corrected_in_dark_run": true
+  },
+  "platform": "macOS arm64",
+  "installed_candidate": "dev-999efca8cccc47ff",
+  "host_build_source_before_docs_rebase": "eaeecbbad0b55f6e1bf12bf8f8fca91b9974faef",
+  "method": "Actual cargo dev-install binaries in isolated native tmux PTYs; real plugin package, App supervisor, credentials file, and product /plugins UI. Loopback synthetic WeCom and a refusing model endpoint with a request counter; no commercial credential or paid provider.",
+  "window": "Window server was locked on M3 Pro: macOS could not capture the isolated Terminal.app window. PNGs are xterm.js 6.0.0 replays of the installed TUI styled cell captures in the linked .vt files, not macOS window screenshots. The narrow page uses normal startup with no reliable theme response; the separate dark run explicitly selects the shipped dark theme.",
+  "reproduce": "From plugins/wecode.wecom-bot: python3 -B tests/management_journey.py --launcher /installed/candidate/wecode --fixture-bin /path/to/release-fixture --out /tmp/result; append --theme dark --check-unreadable for the color and corrupt-ledger run. Optional: --native /path/to/wecode/experiments/terminal on an unlocked desktop. The host repo observer experiments/terminal/rich-content/replay.mjs --frame result.vt --geometry COLSxROWS --xterm /path/to/@xterm/xterm renders a retained cell frame.",
+  "run": {
+    "normal": {
+      "theme": "terminal default",
+      "dimensions": [
+        [
+          120,
+          36
+        ],
+        [
+          44,
+          16
+        ]
+      ],
+      "hostAppSha256": "c770c201a4f349c75be1bf9c54938713985aa6f3fb8a720a673ba82d4b86a253",
+      "hostTuiSha256": "73aa45a8258ca6ed1205a9367f5fcf948d7c074f00465fe5689879b76f618cbe",
+      "fixturePluginSha256": "74aa69732975d976f7f31f80c2a5357667a5a8c74664ff3d2b3ab08a7f734014",
+      "add": 2,
+      "focusKey": "Tab",
+      "renamed": "项目助手",
+      "cancelPreservedCredential": true,
+      "confirmedRemovedOnlySelectedCredential": true,
+      "modelCalls": 0,
+      "unreadableHistoryNegativeControl": false,
+      "actualWeComAccount": false,
+      "nativeWindowsCaptured": false,
+      "plugin_source": "cc1f72935ac0733c87f39970a3d40bda39b8fe1f"
+    },
+    "dark": {
+      "theme": "dark",
+      "dimensions": [
+        [
+          120,
+          36
+        ],
+        [
+          44,
+          16
+        ]
+      ],
+      "hostAppSha256": "c770c201a4f349c75be1bf9c54938713985aa6f3fb8a720a673ba82d4b86a253",
+      "hostTuiSha256": "73aa45a8258ca6ed1205a9367f5fcf948d7c074f00465fe5689879b76f618cbe",
+      "fixturePluginSha256": "7867421b4f1e3a19b6c29cdb096e05d2eae134ef425e92cdc730f0cb4c7b95d2",
+      "add": 2,
+      "focusKey": "Tab",
+      "renamed": "项目助手",
+      "cancelPreservedCredential": true,
+      "confirmedRemovedOnlySelectedCredential": true,
+      "modelCalls": 0,
+      "unreadableHistoryNegativeControl": true,
+      "actualWeComAccount": false,
+      "nativeWindowsCaptured": false,
+      "plugin_source": "ea2a81fb1a64a69bee9f3141eb9d265f211b7260"
+    }
+  },
+  "checks": [
+    "Add two separately named bots via the in-product secure local settings entry; start bot 2 and observe a genuine connection acknowledgement from the synthetic WeCom peer while bot 1 remains stopped.",
+    "Tab drills into the selected bot. Rename persists after stop and unbind; no credential text or runner ID is written to the captures.",
+    "Escape cancels unbind without changing the credential file. Confirming unbind removes the selected credential only; the other bot remains stopped. The final UI exit leaves no auto-started App alive.",
+    "In the dark run, a deliberately unreadable synthetic event ledger is reported as unavailable rather than first-message-waiting; the other row and connection status survive."
+  ],
+  "frames": [
+    {
+      "scene": "record-list-narrow",
+      "run": "normal",
+      "columns": 44,
+      "rows": 16,
+      "png": "list-44x16-default.png",
+      "sha256": "51a3d426a7d1c514b4a0036d066f196e593ca1539adfed3615ba7a413aa98ef2",
+      "terminalCells": "list-44x16-default.vt",
+      "terminalCellsSha256": "2d736362d076c9a3391c9c0486949b72d2da0a01330f025b10bfdde542833d1b"
+    },
+    {
+      "scene": "record-list",
+      "run": "dark",
+      "columns": 120,
+      "rows": 36,
+      "png": "list-120x36-dark.png",
+      "sha256": "e5d6d826f401d388315aae10a79f8b54af7637964527302d1c893ae0c8761ada",
+      "terminalCells": "list-120x36-dark.vt",
+      "terminalCellsSha256": "69cc7a3886d005d08971f7505841f3805198e26255302c988fdd2cc27a4ea4fb"
+    },
+    {
+      "scene": "record-detail",
+      "run": "dark",
+      "columns": 120,
+      "rows": 36,
+      "png": "detail-120x36-dark.png",
+      "sha256": "5d7833142178b4ae1b89dd336048d61edc22c3c6cb03370a3f08aaddf0711193",
+      "terminalCells": "detail-120x36-dark.vt",
+      "terminalCellsSha256": "a211a33c72ae0addf98e977dea0ac94955abba02f034351888d228659002dac0"
+    },
+    {
+      "scene": "unbind-confirmation",
+      "run": "dark",
+      "columns": 120,
+      "rows": 36,
+      "png": "confirm-120x36-dark.png",
+      "sha256": "227f8a7d637993dfb8bfaa6217d075c24ea9b24e93face6a29da8ab0a7bfef60",
+      "terminalCells": "confirm-120x36-dark.vt",
+      "terminalCellsSha256": "22d789607f678da711836274ed824e769fe2d60a26685f70addd6ce0a21451fa"
+    }
+  ],
+  "host_implementation": "577c8a1f747ffc499158dd9173c9d2d2fb706ce3",
+  "journey_source": "473a509193ca46391aeed4776938806b30d8d423",
+  "visual_review": "The replayed pages were visually compared with the approved fullscreen layout: borderless title, left-aligned names and right-aligned status/count, fixed add entry, compact rows, contextual footer, and high-contrast green focus on the explicit dark palette. At 44×16 the normal-start fallback preserves both bot names/statuses, Tab details and Esc; it intentionally uses a marker/bold rather than assuming a background. The stopped detail retains the selected bot’s name and status; if the previous action disappears, it does not silently preselect a different action."
+}

@@ -1,0 +1,72 @@
+{
+  "dateUtc": "2026-12-04",
+  "platform": "macOS 26.7.3 / arm64; selected computer labelled M3 Pro, hardware reports Apple M4 Pro",
+  "pluginVersion": "0.1.10",
+  "host": {
+    "candidate": "dev-999efca8cccc47ff",
+    "implementation": "577c8a1f747ffc499158dd9173c9d2d2fb706ce3"
+  },
+  "method": "Installed cargo dev-install host; ordinary wecode /plugins in a real private tmux PTY; supervised author WebSocket, HTTPS encrypted-media peer and fixed vision-wire peer on loopback. No live corporate tenant, genuine credential or commercial model.",
+  "reproduce": "python3 -B tests/ordinary_media.py --launcher <installed-wecode> --fixture-bin <locked-release-fixture-executable>",
+  "constraints": [
+    "The fixed peer inspected native request bytes, decoded a two-colour PNG and checked the ordinary read tool was present. It is not a model-quality test.",
+    "Running updates expose acknowledged host stages, not raw model tokens, tool arguments or private text.",
+    "The exported file contains only the exact completed visible answer. Incoming arbitrary files are refused without download; an approved HTTPS origin and PNG-capable model are required for incoming PNGs."
+  ],
+  "installedMedia": {
+    "host_app_sha256": "c770c201a4f349c75be1bf9c54938713985aa6f3fb8a720a673ba82d4b86a253",
+    "installed_fixture_package": "dd18822b357d22f2820a3f8e2f1fb2c0853b67a92f79716feb8875a19638f370",
+    "ordinary_tools": true,
+    "approved_original_sha256": "6c54d5b23a761aa92da26a45323650a806dee032e1670974e7d48bb0d3c2832a",
+    "model_requests": 1,
+    "image_dimensions": [
+      2,
+      1
+    ],
+    "observed_progress": [
+      "working",
+      "model",
+      "completed"
+    ],
+    "same_message": true,
+    "original_tui": true,
+    "file_export_bytes": 22,
+    "file_export_sha256": "b0f871a35dd4925f091804ed8c878a807c0e02cfcaca446300537208244f8099",
+    "wrong_sender_replies": 0,
+    "unsupported_file_downloads": 0,
+    "live_origin_approval_via_panel": true,
+    "live_origin_revocation_no_fetch": true,
+    "subscriptions": 1,
+    "extra_model_requests_on_replay": 0,
+    "real_wecom": false,
+    "real_model": false
+  },
+  "fixtureAuthorSource": "473a509193ca46391aeed4776938806b30d8d423",
+  "fixtureExecutableSha256": "7867421b4f1e3a19b6c29cdb096e05d2eae134ef425e92cdc730f0cb4c7b95d2",
+  "productionPackage": {
+    "version": "0.1.10",
+    "platform": "aarch64-apple-darwin",
+    "zip": "wecode.wecom-bot-0.1.10-aarch64-apple-darwin.zip",
+    "bytes": 3679785,
+    "archive_sha256": "bad41bfa936eae6aeda77ef5c28ce49a5a9d3b2b19c459631d184f2ff34b55da",
+    "executable_sha256": "a5b3535c5897081eb0ff42e63261230f74dcc680f3e4836c58b2dbd1db277fc0",
+    "app_sha256": "c770c201a4f349c75be1bf9c54938713985aa6f3fb8a720a673ba82d4b86a253",
+    "isolated_install_seal": "235443d223a230413230b0827ddb43267b112179eb2b2d219719f796379f89e6",
+    "verification": [
+      {
+        "id": "wecode.wecom-bot",
+        "version": "0.1.10",
+        "valid": true,
+        "error": null
+      }
+    ],
+    "fixture_features": false,
+    "bundled_or_published": false
+  },
+  "engineering": {
+    "cargo_fmt": "passed",
+    "cargo_clippy": "--locked --features fixture --all-targets -- -D warnings; passed",
+    "cargo_test": "--locked --features fixture; 59/59 (43 unit + 11 bridge + 4 management + 1 media)",
+    "production": "scripts/pack.py, release --locked, without fixture feature. The ZIP was extracted to an isolated directory, files compared byte for byte, then installed and verified in a fresh managed store. No catalog or release updated."
+  }
+}
