@@ -1,6 +1,7 @@
 //! Authorized WeCom event -> ordinary, durable local A2A task. No model/agent implementation here.
 mod admission;
 mod host;
+mod png;
 use crate::ledger::{Admission, Ledger, Row};
 pub use admission::Prepared;
 use host::{Fault, Host, Task};
@@ -84,10 +85,12 @@ pub enum BridgeError {
     Host,
     UnsupportedHost,
     QueueFull,
+    UnsupportedImage,
 }
 impl fmt::Display for BridgeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
+            Self::UnsupportedImage => "当前宿主或选定模型无法接收此图片，未提交任务。",
             Self::Denied => "未授权此机器人、会话或发送人。",
             Self::Invalid => "无效的标识、正文或本机配置。",
             Self::Conflict => "消息身份与原来的会话或内容不一致。",
@@ -217,13 +220,16 @@ impl Bridge {
         Ok(self)
     }
     fn key(&self, v: &Inbound) -> Result<Key, BridgeError> {
+        self.key_for(v, false)
+    }
+    fn key_for(&self, v: &Inbound, png: bool) -> Result<Key, BridgeError> {
         if v.bot != self.policy.bot {
             return Err(BridgeError::Denied);
         }
         if !valid_id(&v.sender)
             || !valid_id(&v.msgid)
             || !valid_id(&v.generation)
-            || v.text.trim().is_empty()
+            || (!png && v.text.trim().is_empty())
             || v.text.len() > 16 * 1024
         {
             return Err(BridgeError::Invalid);
@@ -262,10 +268,25 @@ impl Bridge {
     /// Call synchronously at trusted dequeue. Control intents and queued-turn order cannot
     /// be reversed by worker scheduling. Drop a ticket to withdraw only that queued turn.
     pub fn prepare(&self, v: &Inbound) -> Result<Prepared, BridgeError> {
-        let k = self.key(v)?;
-        let act = Action::parse(&v.text);
+        self.prepare_body(v, false)
+    }
+    /// Pin ordering and original authorized scope *before* bounded authenticated media download.
+    pub fn prepare_png(&self, v: &Inbound) -> Result<Prepared, BridgeError> {
+        self.prepare_body(v, true)
+    }
+    fn prepare_body(&self, v: &Inbound, png: bool) -> Result<Prepared, BridgeError> {
+        let k = self.key_for(v, png)?;
+        let act = if png {
+            Action::Submit
+        } else {
+            Action::parse(&v.text)
+        };
         let fence = self.db.fence(&k.scope)?;
-        let mut ready = self.db.original(&k)?.map(Admission::Original);
+        let mut ready = if png {
+            None
+        } else {
+            self.db.original(&k)?.map(Admission::Original)
+        };
         let mut turn = None;
         let mut capacity = None;
         if ready.is_none() {
@@ -286,6 +307,7 @@ impl Bridge {
             }
         }
         Ok(Prepared {
+            png,
             key: k,
             fence,
             ready,
@@ -308,17 +330,51 @@ impl Bridge {
     pub async fn handle_prepared_live(
         &self,
         v: &Inbound,
-        mut ticket: Prepared,
+        ticket: Prepared,
         still_current: impl Fn() -> bool,
     ) -> Result<Reply, BridgeError> {
-        let k = self.key(v)?;
-        let act = Action::parse(&v.text);
+        self.execute(v, ticket, None, still_current).await
+    }
+    pub async fn handle_png_prepared_live(
+        &self,
+        v: &Inbound,
+        ticket: Prepared,
+        bytes: &[u8],
+        digest: &[u8; 32],
+        still_current: impl Fn() -> bool,
+    ) -> Result<Reply, BridgeError> {
+        if !still_current() {
+            return Err(BridgeError::Denied);
+        }
+        png::validate(bytes, digest)?;
+        self.execute(v, ticket, Some((bytes, digest)), still_current)
+            .await
+    }
+    async fn execute(
+        &self,
+        v: &Inbound,
+        mut ticket: Prepared,
+        image: Option<(&[u8], &[u8; 32])>,
+        still_current: impl Fn() -> bool,
+    ) -> Result<Reply, BridgeError> {
+        let mut k = self.key_for(v, image.is_some())?;
+        let act = if image.is_some() {
+            Action::Submit
+        } else {
+            Action::parse(&v.text)
+        };
+        if image.is_some() != ticket.png {
+            return Err(BridgeError::Conflict);
+        }
         if k.scope != ticket.key.scope
             || k.event != ticket.key.event
             || k.digest != ticket.key.digest
             || k.generation != ticket.key.generation
         {
             return Err(BridgeError::Conflict);
+        }
+        if let Some((_, digest)) = image {
+            png::bind(&mut k, digest)
         }
         let fence = ticket.fence;
         if let Some(ready) = ticket.ready.take() {
@@ -350,6 +406,9 @@ impl Bridge {
             return self.read(row, true).await;
         }
         let api = self.host.interface(&self.db, true).await?;
+        if image.is_some() && !api.png {
+            return Err(BridgeError::UnsupportedImage);
+        }
         let until = tokio::time::Instant::now() + Duration::from_secs(8);
         loop {
             if !still_current() {
@@ -360,7 +419,7 @@ impl Bridge {
                 Admission::New(row) => {
                     return match self
                         .host
-                        .send(&api, &row.event, &row.context, &v.text)
+                        .send(&api, &row.event, &row.context, &v.text, image.map(|i| i.0))
                         .await
                     {
                         Ok(t) => {
@@ -404,6 +463,12 @@ impl Bridge {
     /// Read the task **bound to this incoming event**, not a caller-selected task or a newer turn.
     pub async fn observe(&self, v: &Inbound) -> Result<Reply, BridgeError> {
         let k = self.key(v)?;
+        let row = self.db.original(&k)?.ok_or(BridgeError::Denied)?;
+        self.read(row, true).await
+    }
+    pub async fn observe_png(&self, v: &Inbound, digest: &[u8; 32]) -> Result<Reply, BridgeError> {
+        let mut k = self.key_for(v, true)?;
+        png::bind(&mut k, digest);
         let row = self.db.original(&k)?.ok_or(BridgeError::Denied)?;
         self.read(row, true).await
     }

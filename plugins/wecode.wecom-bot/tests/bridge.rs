@@ -19,6 +19,7 @@ struct Trace {
     cancels: usize,
     tasks: HashMap<String, Value>,
     legacy: bool,
+    vision: bool,
     working: bool,
     lose_next: bool,
     hold_next: bool,
@@ -66,7 +67,12 @@ async fn serve(mut s: TcpStream, base: String, log: Arc<Mutex<Trace>>, go: Arc<N
         } else {
             json!([{"uri":EXT}])
         };
-        json!({"supportedInterfaces":[{"protocolBinding":"JSONRPC","protocolVersion":"1.0","url":format!("{base}/a2a/rpc")}],"capabilities":{"extensions":ext}})
+        let skills = if log.lock().unwrap().vision {
+            json!([{"id":"scoped-inline-png","inputModes":["image/png"]}])
+        } else {
+            json!([])
+        };
+        json!({"skills":skills,"supportedInterfaces":[{"protocolBinding":"JSONRPC","protocolVersion":"1.0","url":format!("{base}/a2a/rpc")}],"capabilities":{"extensions":ext}})
     } else {
         assert!(head.starts_with("POST /a2a/rpc "));
         let len: usize = head
@@ -477,4 +483,102 @@ async fn retire_queued_generation_before_dispatch_but_preserve_durable_stop() {
         State::Canceled
     );
     assert_eq!(p.log.lock().unwrap().cancels, 1);
+}
+
+#[tokio::test]
+async fn png_admission_uses_real_bytes_and_caption_without_authorizing_text_commands() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use image::{DynamicImage, ImageFormat};
+    use sha2::{Digest, Sha256};
+    let dir = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+    let db = dir.path().join("db");
+    let peer = Peer::new().await;
+    let b = Bridge::open(&db, &peer.base, policy()).unwrap();
+    let blob = |w| {
+        let mut c = std::io::Cursor::new(Vec::new());
+        DynamicImage::new_rgb8(w, 1)
+            .write_to(&mut c, ImageFormat::Png)
+            .unwrap();
+        let raw = c.into_inner();
+        let digest: [u8; 32] = Sha256::digest(&raw).into();
+        (raw, digest)
+    };
+    let (png, sha) = blob(1);
+    let (changed, sha2) = blob(2);
+    let mut m = inbound("picture", "");
+    let t = b.prepare_png(&m).unwrap();
+    assert_eq!(
+        b.handle_png_prepared_live(&m, t, &png, &sha, || true)
+            .await
+            .unwrap_err(),
+        BridgeError::UnsupportedImage
+    );
+    assert!(peer.log.lock().unwrap().sends.is_empty());
+    peer.log.lock().unwrap().vision = true;
+    let t = b.prepare_png(&m).unwrap();
+    assert_eq!(
+        b.handle_png_prepared_live(&m, t, &png, &sha2, || true)
+            .await
+            .unwrap_err(),
+        BridgeError::Invalid
+    );
+    let t = b.prepare_png(&m).unwrap();
+    assert_eq!(
+        b.handle_png_prepared_live(&m, t, &png, &sha, || false)
+            .await
+            .unwrap_err(),
+        BridgeError::Denied
+    );
+    let t = b.prepare_png(&m).unwrap();
+    let first = b
+        .handle_png_prepared_live(&m, t, &png, &sha, || true)
+        .await
+        .unwrap();
+    assert_eq!(first.state, State::Completed);
+    assert_eq!(b.observe_png(&m, &sha).await.unwrap().task, first.task);
+    drop(b);
+    let b = Bridge::open(&db, &peer.base, policy()).unwrap();
+    m.generation = "later".into();
+    let t = b.prepare_png(&m).unwrap();
+    assert!(
+        b.handle_png_prepared_live(&m, t, &png, &sha, || true)
+            .await
+            .unwrap()
+            .replay
+    );
+    let t = b.prepare_png(&m).unwrap();
+    assert_eq!(
+        b.handle_png_prepared_live(&m, t, &changed, &sha2, || true)
+            .await
+            .unwrap_err(),
+        BridgeError::Conflict
+    );
+    m.text = "/stop".into();
+    let t = b.prepare_png(&m).unwrap();
+    assert_eq!(
+        b.handle_png_prepared_live(&m, t, &png, &sha, || true)
+            .await
+            .unwrap_err(),
+        BridgeError::Conflict
+    );
+    m.msgid = "next-image".into();
+    let t = b.prepare_png(&m).unwrap();
+    assert!(
+        b.handle_png_prepared_live(&m, t, &png, &sha, || true)
+            .await
+            .is_ok()
+    );
+    let trace = peer.log.lock().unwrap();
+    assert_eq!(trace.cancels, 0);
+    assert_eq!(trace.sends.len(), 2);
+    let parts = &trace.sends[0]["message"]["parts"];
+    assert_eq!(parts.as_array().unwrap().len(), 1);
+    assert_eq!(parts[0]["mediaType"], "image/png");
+    assert_eq!(
+        STANDARD.decode(parts[0]["raw"].as_str().unwrap()).unwrap(),
+        png
+    );
+    let parts = &trace.sends[1]["message"]["parts"];
+    assert_eq!(parts.as_array().unwrap().len(), 2);
+    assert_eq!(parts[0]["text"], "/stop");
 }

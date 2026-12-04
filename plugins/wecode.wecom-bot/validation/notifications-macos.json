@@ -1,0 +1,42 @@
+{
+  "fixture_plugin_sha256": "bf7dcca87f0ee044cdadcd3e9f5937a42101603c68e1781cfb74bff0242037cc",
+  "scope": "synthetic local A2A/WeCom, no model",
+  "cases": [
+    {
+      "mode": "confirmed",
+      "original_tasks": 1,
+      "proactive_messages": 1,
+      "cancel_calls": 0,
+      "socket_generations": 1,
+      "final_receipts": [
+        "confirmed"
+      ]
+    },
+    {
+      "mode": "off",
+      "original_tasks": 1,
+      "proactive_messages": 0,
+      "cancel_calls": 0,
+      "socket_generations": 1,
+      "final_receipts": []
+    },
+    {
+      "mode": "stopped",
+      "original_tasks": 1,
+      "proactive_messages": 0,
+      "cancel_calls": 1,
+      "socket_generations": 1,
+      "final_receipts": []
+    },
+    {
+      "mode": "lost_ack",
+      "original_tasks": 1,
+      "proactive_messages": 1,
+      "cancel_calls": 0,
+      "socket_generations": 2,
+      "final_receipts": [
+        "unknown"
+      ]
+    }
+  ]
+}

@@ -1720,6 +1720,7 @@ dependencies = [
  "futures-util",
  "image",
  "md-5",
+ "png",
  "reqwest",
  "rpassword",
  "rusqlite",

@@ -72,7 +72,7 @@ fn natural_language_tool_uses_same_secret_free_status_and_cannot_start_unconfigu
     );
     let mut output = Vec::new();
     management::serve(&state, Cursor::new(format!("{start}\n")), &mut output).unwrap();
-    assert!(String::from_utf8_lossy(&output).contains("state_unavailable"));
+    assert!(String::from_utf8_lossy(&output).contains("setup_required"));
     output.clear();
     management::serve(
         &state,
@@ -86,7 +86,7 @@ fn natural_language_tool_uses_same_secret_free_status_and_cannot_start_unconfigu
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
     assert_eq!(events[1]["message"]["outcome"]["value"]["phase"], "offline");
-    assert_eq!(events[2]["message"]["outcome"]["code"], "state_unavailable");
+    assert_eq!(events[2]["message"]["outcome"]["code"], "setup_required");
     assert_eq!(events[3]["message"]["outcome"]["code"], "invalid_argument");
     assert!(!output.contains("forbidden-model-input"));
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);

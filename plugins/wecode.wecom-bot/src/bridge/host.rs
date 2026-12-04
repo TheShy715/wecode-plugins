@@ -14,6 +14,7 @@ pub(super) struct Host {
     pub allowed: Vec<String>,
 }
 pub(super) struct Interface {
+    pub(super) png: bool,
     url: String,
     peer: Option<(String, String)>,
 }
@@ -144,7 +145,15 @@ impl Host {
             peer.as_ref().map(|p| p.0.as_str()),
             self.peer.is_some(),
         )?;
-        Ok(Interface { url, peer })
+        let png = card["skills"].as_array().is_some_and(|s| {
+            s.iter().any(|v| {
+                v["id"] == "scoped-inline-png"
+                    && v["inputModes"]
+                        .as_array()
+                        .is_some_and(|m| m.iter().any(|m| m == "image/png"))
+            })
+        });
+        Ok(Interface { url, peer, png })
     }
     async fn rpc(
         &self,
@@ -195,8 +204,17 @@ impl Host {
         event: &str,
         context: &str,
         text: &str,
+        png: Option<&[u8]>,
     ) -> Result<Task, Fault> {
-        let v=self.rpc(api,"SendMessage", json!({"message":{"role":"ROLE_USER","messageId":event,"contextId":context,"parts":[{"text":text,"mediaType":"text/plain"}]},
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+        let mut parts = vec![];
+        if !text.is_empty() {
+            parts.push(json!({"text":text,"mediaType":"text/plain"}))
+        }
+        if let Some(png) = png {
+            parts.push(json!({"mediaType":"image/png","raw":STANDARD.encode(png)}))
+        }
+        let v=self.rpc(api,"SendMessage", json!({"message":{"role":"ROLE_USER","messageId":event,"contextId":context,"parts":parts},
                 "configuration":{"returnImmediately":true},"metadata":{(TOOL_SCOPE):{"allowedTools":&self.allowed}}}),true).await?;
         task(&v["task"], context, None)
     }

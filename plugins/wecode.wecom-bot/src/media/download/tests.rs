@@ -90,6 +90,8 @@ fn unapproved_scheme_redirect_destination_credentials_and_nonpublic_addresses_de
         "https://cdn.test/selected-path",
         "https://cdn.test:8443",
         "https://127.0.0.1",
+        "https://localhost",
+        "https://*.cdn.test",
         "https://user@cdn.test",
         "https://@cdn.test/#x",
         "https://cdn.test?query=x",
@@ -187,9 +189,12 @@ async fn local_response(status: &str, headers: &str, bytes: Vec<u8>) -> reqwest:
 #[tokio::test]
 async fn network_body_empty_redirect_length_overrun_disconnect_and_success() {
     let payload = STANDARD.decode(ENCRYPTED).unwrap();
-    let got = read_encrypted(local_response("200 OK", "", payload.clone()).await)
-        .await
-        .unwrap();
+    let got = read_encrypted(
+        local_response("200 OK", "", payload.clone()).await,
+        MAX_ENCRYPTED,
+    )
+    .await
+    .unwrap();
     assert_eq!(got, payload);
     assert_eq!(
         read_encrypted(
@@ -198,25 +203,48 @@ async fn network_body_empty_redirect_length_overrun_disconnect_and_success() {
                 "Location: https://unapproved.test/next\r\n",
                 vec![]
             )
-            .await
+            .await,
+            MAX_ENCRYPTED,
         )
         .await,
         Err(Error::Download)
     );
     assert_eq!(
-        read_encrypted(local_response("200 OK", "Content-Length: 99999999\r\n", vec![]).await)
-            .await,
+        read_encrypted(
+            local_response("200 OK", "Content-Length: 99999999\r\n", vec![]).await,
+            MAX_ENCRYPTED,
+        )
+        .await,
         Err(Error::Limit)
     );
     assert_eq!(
-        read_encrypted(local_response("200 OK", "Content-Length: 100\r\n", vec![1; 16]).await)
-            .await,
+        read_encrypted(
+            local_response("200 OK", "Content-Length: 100\r\n", vec![1; 16]).await,
+            MAX_ENCRYPTED,
+        )
+        .await,
         Err(Error::Download)
     );
     assert_eq!(
-        read_encrypted(local_response("200 OK", "", vec![0; MAX_ENCRYPTED + 1]).await).await,
+        read_encrypted(
+            local_response("200 OK", "", vec![0; MAX_ENCRYPTED + 1]).await,
+            MAX_ENCRYPTED,
+        )
+        .await,
         Err(Error::Limit)
     );
+}
+
+#[tokio::test]
+async fn png_transport_uses_smaller_ciphertext_bound_for_both_body_shapes() {
+    let limit = 512 * 1024 + 32;
+    let at_limit = local_response("200 OK", "", vec![1; limit]).await;
+    assert_eq!(read_encrypted(at_limit, limit).await.unwrap().len(), limit);
+    let streaming = local_response("200 OK", "", vec![1; limit + 1]).await;
+    assert_eq!(read_encrypted(streaming, limit).await, Err(Error::Limit));
+    let headers = format!("Content-Length: {}\r\n", limit + 1);
+    let advertised = local_response("200 OK", &headers, vec![]).await;
+    assert_eq!(read_encrypted(advertised, limit).await, Err(Error::Limit));
 }
 #[cfg(unix)]
 #[test]

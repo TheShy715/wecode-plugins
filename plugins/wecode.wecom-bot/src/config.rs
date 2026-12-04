@@ -20,6 +20,12 @@ pub struct Settings {
     #[cfg(feature = "fixture")]
     #[serde(default)]
     pub fixture_peer: Option<std::net::SocketAddr>,
+    #[cfg(feature = "fixture")]
+    #[serde(default)]
+    pub fixture_media_peer: Option<std::net::SocketAddr>,
+    #[cfg(feature = "fixture")]
+    #[serde(default)]
+    pub fixture_media_ca: Option<String>,
     pub private_user: String,
     #[serde(default)]
     pub allowed_group: Option<String>,
@@ -27,6 +33,8 @@ pub struct Settings {
     pub allowed_tools: Vec<String>,
     #[serde(default)]
     pub notify_completion: bool,
+    #[serde(default)]
+    pub media_origins: Vec<String>,
 }
 
 impl Drop for Settings {
@@ -94,6 +102,7 @@ impl Settings {
                         .bytes()
                         .all(|c| c.is_ascii_alphanumeric() || b"_-".contains(&c))
             })
+            || crate::media::Origins::approved(&self.media_origins).is_err()
             || self.host_port == Some(0)
             || self.secret.is_empty()
             || self.secret.len() > 4096
@@ -201,6 +210,16 @@ impl StateDir {
                 .map(|value| value.trim().to_owned())
                 .collect()
         };
+        let origins =
+            rpassword::prompt_password("允许下载图片的 HTTPS 来源（逗号分隔；留空不下载）：")?;
+        let media_origins = if origins.trim().is_empty() {
+            Vec::new()
+        } else {
+            origins
+                .split(',')
+                .map(|origin| origin.trim().to_owned())
+                .collect()
+        };
         let notify = rpassword::prompt_password(
             "允许在原会话主动通知长任务完成？（输入 notify 才开启；留空关闭）：",
         )?;
@@ -216,10 +235,15 @@ impl StateDir {
             host_port,
             #[cfg(feature = "fixture")]
             fixture_peer: None,
+            #[cfg(feature = "fixture")]
+            fixture_media_peer: None,
+            #[cfg(feature = "fixture")]
+            fixture_media_ca: None,
             private_user,
             allowed_group: (!group.is_empty()).then_some(group),
             allowed_tools,
             notify_completion,
+            media_origins,
         };
         settings.validate()?;
         let answer = rpassword::prompt_password(
@@ -310,12 +334,16 @@ impl StateDir {
         )
     }
 
+    pub fn configured(&self) -> io::Result<bool> {
+        match Self::open_regular(&self.0.join(SETTINGS)) {
+            Ok(_) => Ok(true),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
     pub fn status(&self) -> io::Result<serde_json::Value> {
-        let configured = match Self::open_regular(&self.0.join(SETTINGS)) {
-            Ok(_) => true,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => false,
-            Err(e) => return Err(e),
-        };
+        let configured = self.configured()?;
         let running = self.running()?;
         let start_requested = self.background_enabled()?;
         let last_phase = self

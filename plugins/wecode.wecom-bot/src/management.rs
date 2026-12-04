@@ -156,6 +156,9 @@ fn invalid_action() -> Value {
 }
 
 fn run_action(state: &StateDir, command: Option<&str>) -> Value {
+    if command == Some("wecom-bot.start") && matches!(state.configured(), Ok(false)) {
+        return json!({"status":"failed","code":"setup_required","message":"首次连接需先在本机终端运行 wecode plugins setup wecode.wecom-bot。不要把 Bot Secret 发送到聊天。"});
+    }
     let result = match command {
         Some("wecom-bot.status") => state.status(),
         Some("wecom-bot.start") => state

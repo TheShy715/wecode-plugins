@@ -5,7 +5,7 @@ loopback peers. Model fixture proves transport, authorization, tool execution an
 python3 -B tests/installed.py --fixture-bin /absolute/wecode-wecom-bot [--launcher /path/wecode]
 """
 import argparse, asyncio, base64, contextlib, csv, hashlib, http.server, json, os, pathlib, re
-import select, shutil, signal, socket, struct, subprocess, sys, tempfile, threading, time
+import select, shutil, signal, socket, ssl, struct, subprocess, sys, tempfile, threading, time, zlib
 from urllib.request import ProxyHandler, Request, build_opener
 
 HERE = pathlib.Path(__file__).resolve()
@@ -13,6 +13,12 @@ PKG = "wecode.wecom-bot"
 EXT = "urn:wecode:a2a:tool-scope:v1"
 MEMBER, ROOM, BOT, DUMMY = "fixture.member", "fixture.room", "fixture.bot", "synthetic-not-a-credential"
 CALC, FOLLOW, GROUP, WAIT = "Reconcile inventory", "Correct the report heading", "Room-local inventory", "Wait before answering"
+# OpenSSL fixture vector, no commercial media or credential.
+TILE = "Inspect the tile pixels"
+MEDIA = "https://media.wecode.test"
+TEST_KEY = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
+CIPHERTEXT = base64.b64decode("vvnZzQwwP9hfNIvc8y0ib+opZWWCWbvH2U2hcO1Lvzq31JTU+IyVANB4CTfs5DYNdknnsIMbuIi3hXvvNrFpCvK/EoczzQM2UZVDUqT4g/5OtMhIe2O3ya1hPhyM6P+a")
+TILE_SHA = "6c54d5b23a761aa92da26a45323650a806dee032e1670974e7d48bb0d3c2832a"
 def dumped(x): return json.dumps(x, ensure_ascii=False, separators=(",", ":"))
 def write(path,x): path.write_text(dumped(x), encoding="utf8")
 def sha(path):
@@ -25,13 +31,13 @@ def api(base,path,data=None):
                 headers={"Content-Type":"application/json","x-wecode-local-request":"1"})
     with build_opener(ProxyHandler({})).open(req,timeout=10) as res: return json.load(res)
 
-def setup_tty(exe,profile):
+def setup_tty(exe,profile,media_origin=""):
     # Separate helper process; no fork of an active thread pool. Only generated fixture values.
     import pty
     pid,fd=pty.fork()
     if pid==0: os.execv(exe,[exe,"plugins","setup",PKG,"--profile",profile])
     expected=[("Bot ID",BOT),("Bot Secret",DUMMY),("userid",MEMBER),("chatid",ROOM),
-              ("工具名","inventory_count"),("notify",""),("approve","approve")]
+              ("工具名","inventory_count"),("HTTPS",media_origin),("notify",""),("approve","approve")]
     try:
         buf=b"";end=time.monotonic()+25
         for word,value in expected:
@@ -65,11 +71,46 @@ def author_tool(root):
     print(dumped({"version":1,"message":{"kind":"result","address":request["address"],
                 "outcome":{"status":"succeeded","value":result}}}),flush=True)
 
+class MediaServer(http.server.BaseHTTPRequestHandler):
+    def log_message(self,*args):pass
+    def do_GET(self):
+        assert self.path=="/asset" and self.headers.get("Host")=="media.wecode.test"
+        self.server.fetches+=1;self.send_response(200);self.send_header("Content-Length",str(len(CIPHERTEXT)))
+        self.end_headers();self.wfile.write(CIPHERTEXT)
+
+def serve_tls(root):
+    # Ephemeral per-run authority, strict DNS SAN; never install a test CA in the system.
+    def sslcmd(*a):subprocess.run(["openssl",*a],cwd=root,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=True,timeout=15)
+    sslcmd("req","-x509","-newkey","rsa:2048","-nodes","-keyout","root.key","-out","root.pem","-days","1","-subj","/CN=WeCode fixture CA","-addext","basicConstraints=critical,CA:TRUE","-addext","keyUsage=critical,keyCertSign,cRLSign","-addext","subjectKeyIdentifier=hash")
+    sslcmd("req","-new","-newkey","rsa:2048","-nodes","-keyout","leaf.key","-out","leaf.csr","-subj","/CN=media.wecode.test")
+    (root/"leaf.ext").write_text("subjectAltName=DNS:media.wecode.test\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nauthorityKeyIdentifier=keyid,issuer\nsubjectKeyIdentifier=hash\n")
+    sslcmd("x509","-req","-in","leaf.csr","-CA","root.pem","-CAkey","root.key","-CAcreateserial","-days","1","-extfile","leaf.ext","-out","leaf.pem")
+    server=http.server.ThreadingHTTPServer(("127.0.0.1",0),MediaServer)
+    ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);ctx.load_cert_chain(root/"leaf.pem",root/"leaf.key")
+    server.socket=ctx.wrap_socket(server.socket,server_side=True);server.fetches=0
+    threading.Thread(target=server.serve_forever,daemon=True).start();return server
+
+def tile_receipt(content,request):
+    chunks=[p for p in content if p.get("type")=="image_url"]
+    caption=[p["text"] for p in content if p.get("type")=="text"]
+    assert len(chunks)==1 and any(TILE in t for t in caption)
+    assert MEDIA not in dumped(request) and TEST_KEY not in dumped(request)
+    img=chunks[0]["image_url"]["url"];prefix="data:image/png;base64,";assert img.startswith(prefix)
+    raw=base64.b64decode(img[len(prefix):],validate=True)
+    assert hashlib.sha256(raw).hexdigest()==TILE_SHA
+    # The verified 2x1 raw fixture has one RGB scanline with filter None.
+    assert struct.unpack("!II",raw[16:24])==(2,1)
+    start=raw.index(b"IDAT");n=int.from_bytes(raw[start-4:start],"big")
+    scan=zlib.decompress(raw[start+4:start+4+n]);assert scan==bytes([0,255,0,0,0,0,255])
+    return {"sha256":TILE_SHA,"width":2,"height":1,"rgb":scan[1:].hex()}
+
 class Model(http.server.BaseHTTPRequestHandler):
     def log_message(self,*args): pass
     def do_POST(self):
         q=json.load(self.rfile) if "Content-Length" not in self.headers else json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         messages=q["messages"];user=next(m["content"] for m in reversed(messages) if m["role"]=="user")
+        if isinstance(user,list):
+            self.server.images.append(tile_receipt(user,q));user=TILE
         names=[t["function"]["name"] for t in q.get("tools",[])];self.server.requests.append((user,names))
         # No fixture-only task side effects here; final reply includes actual tool receipt facts.
         if user==CALC and messages[-1]["role"]!="tool":
@@ -87,6 +128,7 @@ class Model(http.server.BaseHTTPRequestHandler):
             elif user==GROUP:
                 assert not any(m.get("content")==CALC for m in messages),"private task leaked into group"
                 text="Room task complete."
+            elif user==TILE:text="Tile: 2x1 red-blue."
             elif user==WAIT:
                 self.server.entered.set(); self.server.release.wait(20); text="late result"
             else: raise AssertionError("unexpected task")
@@ -141,10 +183,12 @@ class Synthetic:
         finally:
             if self.active is w:self.active=None
             self.clients.discard(w);w.close()
-    async def emit(self,msg,text,req=None,group=None,sender=MEMBER):
+    async def emit(self,msg,text,req=None,group=None,sender=MEMBER,image=False):
         req=req or "req-"+msg
         body={"aibotid":BOT,"from":{"userid":sender},"msgid":msg,"chattype":"group" if group else "single",
               "msgtype":"text","text":{"content":text},"create_time":int(time.time())}
+        if image:
+            del body["text"];body.update(msgtype="mixed",mixed={"msg_item":[{"msgtype":"image","image":{"url":MEDIA+"/asset","aeskey":TEST_KEY}},{"msgtype":"text","text":{"content":text}}]})
         if group:body["chatid"]=group
         await self.send(self.active,{"cmd":"aibot_msg_callback","headers":{"req_id":req},"body":body});return req
     async def wait(self,predicate,what,timeout=20):
@@ -161,7 +205,7 @@ def run(cmd,env):
     cp=subprocess.run([str(v) for v in cmd],env=env,capture_output=True,text=True,timeout=40)
     if cp.returncode:raise AssertionError(f"fixture command {pathlib.Path(cmd[0]).name} failed: "+(cp.stdout+cp.stderr)[-2400:].replace(DUMMY,"[fixture]"))
     return cp.stdout
-def binary_setup(root,fixture,launcher,model,wsport,env):
+def binary_setup(root,fixture,launcher,model,wsport,env,media=None):
     app=pathlib.Path(json.loads(run([launcher,"plugin-kit"],env))["app"]);assert app.is_file()
     work=root/"work";work.mkdir();(work/"inventory.csv").write_text("bin,count,state\nA,8,active\nB,7,retired\nC,5,active\n")
     tools=root/"tools.json"
@@ -177,26 +221,28 @@ def binary_setup(root,fixture,launcher,model,wsport,env):
     run([app,"plugin-instances","save",db,0,choice,"--store",store],env)
     hostport=port();profile=root/"config.json";write(profile,{"working_directory":str(work),"web_directory":str(app.parent/"web/dist"),"port":hostport,
          "plugins":{"instance":"local","instances_db":str(db),"package_store":str(store)},
-         "providers":{"fixed":{"base_url":f"http://127.0.0.1:{model.server_port}/v1","protocol":"openai-chat","credential_source":"none","stream":False,"models":["stock-counter"]}},"default_model":"fixed:stock-counter"})
+         "providers":{"fixed":{"base_url":f"http://127.0.0.1:{model.server_port}/v1","protocol":"openai-chat","credential_source":"none","image_input":True,"stream":False,"models":["stock-counter"]}},"default_model":"fixed:stock-counter"})
     profile.chmod(0o600)
-    run([sys.executable,HERE,"--tty",launcher,profile],env)
+    run([sys.executable,HERE,"--tty",launcher,profile,MEDIA if media else ""],env)
     # This test-only field is not understood by production. For the synthetic account only,
     # set the loopback peer AFTER ordinary no-echo local setup, BEFORE authorization to connect.
     hits=[p for p in root.rglob("settings.json") if json.loads(p.read_bytes()).get("bot_id")==BOT];assert len(hits)==1
-    state=json.loads(hits[0].read_bytes());state["fixture_peer"]=f"127.0.0.1:{wsport}";write(hits[0],state);hits[0].chmod(0o600)
+    state=json.loads(hits[0].read_bytes());state["fixture_peer"]=f"127.0.0.1:{wsport}"
+    if media:state.update(fixture_media_peer=f"127.0.0.1:{media.server_port}",fixture_media_ca=(root/"root.pem").read_text())
+    write(hits[0],state);hits[0].chmod(0o600)
     return app,profile,work,seal,"http://127.0.0.1:"+str(hostport)
 
 async def exercise(root,args):
-    model=http.server.ThreadingHTTPServer(("127.0.0.1",0),Model);model.requests=[];model.entered=threading.Event();model.release=threading.Event()
+    model=http.server.ThreadingHTTPServer(("127.0.0.1",0),Model);model.requests=[];model.images=[];model.entered=threading.Event();model.release=threading.Event()
     threading.Thread(target=model.serve_forever,daemon=True).start()
     ws=Synthetic();server=await asyncio.start_server(ws.conn,"127.0.0.1",0)
     env={k:v for k,v in os.environ.items() if k in {"PATH","LANG","LC_ALL","TMPDIR","SystemRoot"}}
     home=root/"home";home.mkdir();env.update(HOME=str(home),PYTHONDONTWRITEBYTECODE="1")
     # Determine real bundle using installed executable, not during setup by its path-derived home.
     launcher=pathlib.Path(json.loads(subprocess.check_output([args.launcher,"plugin-kit"]))["app"]).parent/"wecode"
-    host=None;log=None
+    host=None;log=None;media=serve_tls(root) if args.with_png or args.expect_no_png else None
     try:
-        app,profile,work,seal,base=binary_setup(root,args.fixture_bin,launcher,model,server.sockets[0].getsockname()[1],env)
+        app,profile,work,seal,base=binary_setup(root,args.fixture_bin,launcher,model,server.sockets[0].getsockname()[1],env,media)
         log=(root/"service.log").open("ab")
         async def start_host():
             p=subprocess.Popen([launcher,"serve","--profile",profile],env=env,stdin=subprocess.DEVNULL,stdout=log,stderr=log)
@@ -206,6 +252,9 @@ async def exercise(root,args):
                     try:
                         card=api(base,"/.well-known/agent-card.json")
                         assert any(e["uri"]==EXT for e in card["capabilities"].get("extensions",[])),"installed host lacks scoped public A2A"
+                        if media:
+                            advertises=any(s["id"]=="scoped-inline-png" and "image/png" in s["inputModes"] for s in card["skills"])
+                            assert advertises!=args.expect_no_png,"unexpected installed host image capability"
                         return p
                     except OSError:await asyncio.sleep(.05)
                 raise AssertionError("host unavailable")
@@ -218,6 +267,14 @@ async def exercise(root,args):
         before=command("status",1);assert before["configured"] and not before["running"] and ws.auths==0
         assert command("start",2)["start_requested"]
         await ws.wait(lambda:ws.active is not None,"supervised WebSocket subscribe")
+        if args.expect_no_png:
+            await ws.emit("old-tile",TILE,group=ROOM,image=True)
+            r=(await ws.result("old-tile"))["stream"]
+            assert r["finish"] and "图片任务入口" in r["content"] and media.fetches==1 and model.requests==[],(r,media.fetches)
+            command("stop",3);await ws.wait(lambda:ws.active is None,"old host channel stop")
+            return {"evidence":"real installed pre-image host, managed channel; synthetic encrypted HTTPS PNG refused, no inference",
+                "host_app_sha256":sha(app),"launcher_sha256":sha(launcher),"installed_author_seal":seal,
+                "fixture_author_sha256":sha(args.fixture_bin),"tls_synthetic_original_downloads":media.fetches,"model_http_requests":len(model.requests)}
         await ws.emit("denied","never submit",sender="unauthorized")
         await ws.emit("bad-room","never submit",group="unapproved.room")
         await ws.emit("one",CALC);r=await ws.result("one");assert r["stream"]["finish"] and r["stream"]["content"]=="Stock: 13/3",r
@@ -230,13 +287,27 @@ async def exercise(root,args):
         await ws.emit("file","/file");file=await ws.result("file");assert file=={"msgtype":"file","file":{"media_id":"owned1"}} and ws.chunks==b"Stock: 13/3"
         await ws.emit("two",FOLLOW);assert "earlier" in (await ws.result("two"))["stream"]["content"]
         await ws.emit("group",GROUP,group=ROOM);assert (await ws.result("group"))["stream"]["content"]=="Room task complete."
+        if media:
+            await ws.emit("bad-tile",TILE,group="unapproved.room",image=True)
+            await ws.emit("bad-sender-tile",TILE,group=ROOM,sender="unapproved.member",image=True)
+            await ws.emit("tile",TILE,group=ROOM,image=True)
+            tile=(await ws.result("tile"))["stream"];assert tile["finish"] and tile["content"]=="Tile: 2x1 red-blue.",tile
+            assert media.fetches==1 and len(model.images)==1
+            await ws.emit("tile-status","/status",group=ROOM);tile_status=(await ws.result("tile-status"))["stream"]["content"]
+            image_tid=re.search(r"原任务：([\w-]+)",tile_status).group(1)
+            def read_image():
+                return api(base,"/a2a/rpc",{"id":3,"jsonrpc":"2.0","method":"GetTask","params":{"id":image_tid,"historyLength":2}})["result"]
+            image_task=read_image()
+            assert image_task["id"]==image_tid and image_task["contextId"]!=read["contextId"]
+            assert any(p.get("data",{}).get("inputReceipt",{}).get("sha256")==TILE_SHA for m in image_task["history"] for p in m["parts"]),image_task
+            await ws.emit("tile","changed caption",req="conflicting-tile",group=ROOM,image=True)
         await ws.emit("wait",WAIT);await ws.wait(model.entered.is_set,"working model request")
         await ws.emit("cancel","/stop");cancel=(await ws.result("cancel"))["stream"]["content"];assert "已停止" in cancel,cancel
         model.release.set();await ws.wait(lambda:"req-wait" in ws.posts,"original task observed Stop")
         assert all(v.get("stream",{}).get("content")!="late result" for arr in ws.posts.values() for v in arr)
         assert command("stop",3)["background_disabled"];await ws.wait(lambda:ws.active is None,"managed Stop closed original connection")
         calls=len(model.requests);baseline_effects=(work/"effects.jsonl").read_text().splitlines();assert len(baseline_effects)==1
-        assert not any(ident in ws.posts for ident in ("req-denied","req-bad-room","duplicate-1","conflict-1"));assert calls==5,model.requests
+        assert not any(ident in ws.posts for ident in ("req-denied","req-bad-room","duplicate-1","conflict-1"));assert calls==5+bool(media),model.requests
         assert all(names==["inventory_count"] for _,names in model.requests),model.requests
         host.terminate();host.wait(15);host=None
         host=await start_host()
@@ -246,12 +317,19 @@ async def exercise(root,args):
         await ws.emit("one",CALC,req="duplicate-cold");await ws.emit("status-cold","/status");rc=await ws.result("status-cold")
         assert "已停止" in rc["stream"]["content"]
         assert "duplicate-cold" not in ws.posts and len(model.requests)==calls and (work/"effects.jsonl").read_text().splitlines()==baseline_effects
+        if media:
+            assert read_image()==image_task
+            await ws.emit("tile",TILE,req="duplicate-cold-tile",group=ROOM,image=True)
+            await ws.emit("image-barrier","/status",group=ROOM);await ws.result("image-barrier")
+            assert media.fetches==3 and len(model.images)==1 and len(model.requests)==calls
+            assert not any(x in ws.posts for x in ["req-bad-tile","req-bad-sender-tile","conflicting-tile","duplicate-cold-tile"])
         command("stop",5);await ws.wait(lambda:ws.active is None,"final stop");assert ws.notices==[]
         return {"evidence":"installed scoped bot, synthetic WeCom and fixed HTTP model","host_app_sha256":sha(app),"launcher_sha256":sha(launcher),
             "fixture_author_sha256":sha(args.fixture_bin),"installed_author_seal":seal,"model_http_requests":calls,"model_tool_lists":[names for _,names in model.requests],
             "verified_artifact":{"stock":13,"records":3},"physical_tool_writes":len(baseline_effects),"acked_file_bytes":len(ws.chunks),
             "websocket_subscriptions":ws.auths,"denied_remote_tasks":0,"private_group_contexts_separate":True,"public_task_get_cold_equal":cold==read,
-            "late_response_delivered":False,"cold_redelivery_extra_requests":0,"real_wecom":False,"real_model":False}
+            "late_response_delivered":False,"cold_redelivery_extra_requests":0,"real_wecom":False,"real_model":False,
+            **({"tls_synthetic_original_downloads":media.fetches,"fixed_model_image_receipts":model.images,"cold_image_exact_receipt":True} if media else {})}
     finally:
         model.release.set()
         if host and host.poll() is None:
@@ -262,11 +340,15 @@ async def exercise(root,args):
         server.close();await server.wait_closed()
         for w in tuple(ws.clients):w.close()
         model.shutdown();model.server_close()
+        if media:media.shutdown();media.server_close()
 
 def main():
     if sys.argv[1:2]==["--tool"]:author_tool(pathlib.Path(sys.argv[2]));return
-    if sys.argv[1:2]==["--tty"]:setup_tty(sys.argv[2],sys.argv[3]);return
-    cli=argparse.ArgumentParser(description=__doc__);cli.add_argument("--fixture-bin",type=pathlib.Path,required=True);cli.add_argument("--launcher",default="wecode");cli.add_argument("--evidence",type=pathlib.Path);a=cli.parse_args()
+    if sys.argv[1:2]==["--tty"]:setup_tty(*sys.argv[2:]);return
+    cli=argparse.ArgumentParser(description=__doc__);cli.add_argument("--fixture-bin",type=pathlib.Path,required=True);cli.add_argument("--launcher",default="wecode");cli.add_argument("--evidence",type=pathlib.Path);mode=cli.add_mutually_exclusive_group()
+    mode.add_argument("--with-png",action="store_true",help="exercise scoped input through the real local HTTPS fixture")
+    mode.add_argument("--expect-no-png",action="store_true",help="exercise refusal in an installed tool-scoped host predating PNG")
+    a=cli.parse_args()
     a.fixture_bin=a.fixture_bin.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="wecode-bot-installed-") as d:
         result=asyncio.run(asyncio.wait_for(exercise(pathlib.Path(d).resolve(),a),110))

@@ -3,7 +3,7 @@
 use crate::{
     bridge::{Bridge, GroupGrant, Inbound, Policy, Prepared, Reply, State},
     config::{Phase, StateDir},
-    media::{Attachment, Delivery, Kind},
+    media::{Attachment, Delivery, IncomingPng, Kind, Origins},
     notifications::Notifications,
     reply::{ReplyTarget, STREAM_BYTES},
     wire::{self, Endpoint, Event, Status, Wire},
@@ -63,11 +63,26 @@ pub async fn run(
         .or(settings.host_port)
         .filter(|port| *port != 0)
         .ok_or_else(|| io::Error::other("expected an approved local task host"))?;
-    let allowed = Arc::new(Scope {
+    let origins = Origins::approved(&settings.media_origins)
+        .map_err(|_| io::Error::other("invalid media origin configuration"))?;
+    #[cfg(feature = "fixture")]
+    let origins = match (
+        settings.fixture_media_peer,
+        settings.fixture_media_ca.as_deref(),
+    ) {
+        (None, None) => origins,
+        (Some(peer), Some(ca)) if settings.fixture_peer.is_some() => origins
+            .with_fixture_tls(peer, ca)
+            .map_err(|_| io::Error::other("invalid local HTTPS fixture trust"))?,
+        _ => return Err(io::Error::other("incomplete local HTTPS fixture trust")),
+    };
+    let origins = Arc::new(origins);
+    let allowed = Scope {
         bot: settings.bot_id.clone(),
         user: settings.private_user.clone(),
         group: settings.allowed_group.clone(),
-    });
+        media_approved: !settings.media_origins.is_empty(),
+    };
     let group = allowed.group.as_ref().map(|chat_id| GroupGrant {
         chat_id: chat_id.to_owned(),
         senders: vec![allowed.user.clone()],
@@ -145,27 +160,38 @@ pub async fn run(
                     }
                     Some(Event::Callback { generation, frame }) => {
                         if let Some(callback) = allowed.parse(&wire.0, generation, &frame) {
-                            let Callback { input, target } = callback;
-                            if let Some(input) = input {
-                                let is_control = matches!(input.text.trim(), "/status" | "/stop" | "/new" | "/file");
-                                let worker = if is_control && control.len() < 4 {
-                                    Some(&mut control)
-                                } else if !is_control && jobs.len() < MAX_CALLBACKS {
-                                    Some(&mut jobs)
-                                } else {
-                                    None
-                                };
-                                if let Some(worker) = worker {
-                                    // Take the admission ticket in wire order, not when the
-                                    // asynchronously spawned future eventually gets polled.
-                                    if target.is_current() && let Ok(ticket) = bridge.prepare(&input) {
-                                        worker.spawn(handle(bridge.clone(), input, target, ticket));
+                            let Callback { target, input, kind } = callback;
+                            match kind {
+                                CallbackKind::Text => {
+                                    let is_control = matches!(input.text.trim(), "/status" | "/stop" | "/new" | "/file");
+                                    let worker = if is_control && control.len() < 4 {
+                                        Some(&mut control)
+                                    } else if !is_control && jobs.len() < MAX_CALLBACKS {
+                                        Some(&mut jobs)
+                                    } else {
+                                        None
+                                    };
+                                    if let Some(worker) = worker {
+                                        // Reserve in wire order before spawning async work.
+                                        if target.is_current() && let Ok(ticket) = bridge.prepare(&input) {
+                                            worker.spawn(handle(bridge.clone(), input, target, ticket));
+                                        }
+                                    } else if refusals.len() < 4 {
+                                        refusals.spawn(refuse(target, BUSY));
                                     }
-                                } else if refusals.len() < 4 {
-                                    refusals.spawn(refuse(target, "机器人当前队列已满，本条没有提交，请稍后再试。"));
                                 }
-                            } else if refusals.len() < 4 {
-                                refusals.spawn(refuse(target, "当前任务入口仅能使用文本，附件没有交给模型。"));
+                                CallbackKind::Png(media) if jobs.len() < MAX_CALLBACKS => {
+                                    if target.is_current() && let Ok(ticket) = bridge.prepare_png(&input) {
+                                        jobs.spawn(handle_png(bridge.clone(), input, target, ticket, *media, origins.clone()));
+                                    }
+                                }
+                                CallbackKind::Png(_) if refusals.len() < 4 => {
+                                    refusals.spawn(refuse(target, BUSY));
+                                }
+                                CallbackKind::Unsupported(reason) if refusals.len() < 4 => {
+                                    refusals.spawn(refuse(target, reason));
+                                }
+                                _ => {}
                             }
                         }
                     }
@@ -190,14 +216,24 @@ impl Drop for StopOnDrop {
     }
 }
 
+const BUSY: &str = "机器人当前队列已满，本条没有提交，请稍后再试。";
+
 struct Scope {
     bot: String,
     user: String,
     group: Option<String>,
+    media_approved: bool,
+}
+
+enum CallbackKind {
+    Text,
+    Png(Box<IncomingPng>),
+    Unsupported(&'static str),
 }
 
 struct Callback {
-    input: Option<Inbound>,
+    input: Inbound,
+    kind: CallbackKind,
     target: ReplyTarget,
 }
 
@@ -225,19 +261,44 @@ impl Scope {
             _ => return None,
         };
         let target = ReplyTarget::from_callback(wire, &self.bot, body, req, generation).ok()?;
-        let input = if body["msgtype"] == "text" {
-            Some(Inbound {
+        let (kind, text) = match body["msgtype"].as_str()? {
+            "text" => (
+                CallbackKind::Text,
+                body["text"]["content"].as_str()?.to_owned(),
+            ),
+            "image" | "mixed" if self.media_approved => {
+                match IncomingPng::from_message(target.scope(), body, std::time::Instant::now()) {
+                    Ok(media) => {
+                        let caption = media.caption().unwrap_or_default().to_owned();
+                        (CallbackKind::Png(Box::new(media)), caption)
+                    }
+                    Err(_) => (
+                        CallbackKind::Unsupported("只支持单张合规 PNG，未下载或提交附件。"),
+                        String::new(),
+                    ),
+                }
+            }
+            "image" | "mixed" => (
+                CallbackKind::Unsupported("本机未批准图片来源，未下载或提交附件。"),
+                String::new(),
+            ),
+            _ => (
+                CallbackKind::Unsupported("不支持这种附件，未下载或提交。"),
+                String::new(),
+            ),
+        };
+        Some(Callback {
+            target,
+            kind,
+            input: Inbound {
                 bot: bot.to_owned(),
                 sender: sender.to_owned(),
                 group,
                 msgid: body["msgid"].as_str()?.to_owned(),
                 generation: generation.to_string(),
-                text: body["text"]["content"].as_str()?.to_owned(),
-            })
-        } else {
-            None
-        };
-        Some(Callback { target, input })
+                text,
+            },
+        })
     }
 }
 
@@ -253,10 +314,61 @@ async fn handle(
     target: ReplyTarget,
     ticket: Prepared,
 ) -> Option<(Inbound, ReplyTarget, Reply)> {
-    let mut reply = bridge
+    let reply = bridge
         .handle_prepared_live(&inbound, ticket, || target.is_current())
         .await
         .ok()?;
+    settle(bridge, inbound, target, reply, None).await
+}
+
+async fn handle_png(
+    bridge: Arc<Bridge>,
+    inbound: Inbound,
+    target: ReplyTarget,
+    ticket: Prepared,
+    media: IncomingPng,
+    origins: Arc<Origins>,
+) -> Option<(Inbound, ReplyTarget, Reply)> {
+    if !target.is_current() {
+        return None;
+    }
+    let Ok(media) = media.fetch(target.scope(), &origins).await else {
+        drop(ticket);
+        refuse(target, "无法安全取得合规的原始 PNG，图片没有交给模型。").await;
+        return None;
+    };
+    let (caption, bytes, digest) = media.parts_for(target.scope()).ok()?;
+    if caption.unwrap_or_default() != inbound.text {
+        return None;
+    }
+    let reply = match bridge
+        .handle_png_prepared_live(&inbound, ticket, bytes, digest, || target.is_current())
+        .await
+    {
+        Ok(reply) => reply,
+        Err(
+            crate::bridge::BridgeError::UnsupportedHost
+            | crate::bridge::BridgeError::UnsupportedImage,
+        ) => {
+            refuse(
+                target,
+                "当前 WeCode 没有可用的图片任务入口，图片未交给模型。",
+            )
+            .await;
+            return None;
+        }
+        Err(_) => return None,
+    };
+    settle(bridge, inbound, target, reply, Some(*digest)).await
+}
+
+async fn settle(
+    bridge: Arc<Bridge>,
+    inbound: Inbound,
+    target: ReplyTarget,
+    mut reply: Reply,
+    image_sha: Option<[u8; 32]>,
+) -> Option<(Inbound, ReplyTarget, Reply)> {
     let admitted = reply.clone();
     let original_event = reply.event.clone();
     let until = Instant::now() + REPLY_WAIT;
@@ -266,7 +378,12 @@ async fn handle(
         && Instant::now() < until
     {
         sleep(Duration::from_millis(750)).await;
-        if let Ok(observed) = bridge.observe(&inbound).await {
+        let reading = if let Some(sha) = &image_sha {
+            bridge.observe_png(&inbound, sha).await
+        } else {
+            bridge.observe(&inbound).await
+        };
+        if let Ok(observed) = reading {
             if observed.task != reply.task || observed.event != original_event {
                 break;
             }
@@ -298,5 +415,8 @@ async fn handle(
     };
     let confirmed = target.stream(&id, text, true).await.is_ok();
     let _ = bridge.finish_delivery(&reply, confirmed);
-    (confirmed && reply.state == State::Working).then_some((inbound, target, admitted))
+    // Picture observations use their own original-data identity; for long
+    // images the authorized sender can query /status, not a text-only watch.
+    (image_sha.is_none() && confirmed && reply.state == State::Working)
+        .then_some((inbound, target, admitted))
 }

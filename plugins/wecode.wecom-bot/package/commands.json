@@ -9,7 +9,7 @@
     },
     {
       "name": "wecom-bot.start",
-      "description": "在本机已安全配置并明确批准后，启用受监管企微后台连接；未配置不执行。",
+      "description": "启用已在本机批准的连接。首次先在本机终端运行 wecode plugins setup wecode.wecom-bot。",
       "service": "wecom.bot.management",
       "api_major": 1
     },

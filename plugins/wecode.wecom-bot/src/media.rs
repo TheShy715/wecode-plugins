@@ -19,8 +19,10 @@ use url::Url;
 use zeroize::Zeroizing;
 
 mod download;
+mod input;
 mod upload;
 pub use download::Origins;
+pub use input::{IncomingPng, PngInput, PngParts};
 pub use upload::Delivery;
 
 /// Local admission limits (smaller than the upstream upload ceiling).
@@ -99,12 +101,7 @@ impl MediaRef {
         body: &Value,
         received: Instant,
     ) -> Result<Vec<Self>, Error> {
-        if MessageScope::from_callback(scope.bot(), body, scope.generation())
-            .map_err(|_| Error::Scope)?
-            != *scope
-        {
-            return Err(Error::Scope);
-        }
+        check_message_scope(scope, body)?;
         let mut refs = Vec::new();
         match body["msgtype"].as_str() {
             Some("image") => refs.push(Self::parse(scope, Kind::Image, &body["image"], received)?),
@@ -167,6 +164,16 @@ impl MediaRef {
             received,
         })
     }
+}
+
+fn check_message_scope(scope: &MessageScope, body: &Value) -> Result<(), Error> {
+    if MessageScope::from_callback(scope.bot(), body, scope.generation())
+        .map_err(|_| Error::Scope)?
+        != *scope
+    {
+        return Err(Error::Scope);
+    }
+    Ok(())
 }
 
 /// Unexecutable, bounded original bytes; the caller must produce these bytes
