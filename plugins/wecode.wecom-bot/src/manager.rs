@@ -2,6 +2,7 @@
 //! place: only the old settings name is retired so an old binary fails closed
 //! instead of mistaking another bot's aggregate lease for an old start.
 mod lifecycle;
+mod workspace;
 
 use crate::{
     bridge,
@@ -121,7 +122,13 @@ impl Bot {
                 &self.state.path().join("events.sqlite"),
                 &scope,
             ) {
-                sessions.push(json!({"name":name,"mode":"a2a","threadId":context,"runId":task}));
+                if let Some((thread, run)) = bridge::ordinary_task_reference(&task) {
+                    sessions
+                        .push(json!({"name":name,"mode":"tools","threadId":thread,"runId":run}));
+                } else {
+                    sessions
+                        .push(json!({"name":name,"mode":"a2a","threadId":context,"runId":task}));
+                }
             }
         }
         v["sessions"] = json!(sessions);
@@ -247,19 +254,40 @@ impl Manager {
         // Do not hold the catalogue or runner lock while a user scans. One
         // process may nevertheless perform private setup at a time.
         let _setup = self.0.acquire_lock("setup.lock")?;
-        let settings = StateDir::configure(None, |id| self.validate_add(id))?;
-        self.add(settings)?;
+        let offer = workspace::Offer::from_local_setup()?;
+        let existing = self.workspace_candidates()?;
+        let mode = setup::select(!existing.is_empty())?;
+        if mode == setup::Mode::ExistingProject {
+            return self.choose_existing_project(&existing, &offer);
+        }
+        let settings = StateDir::configure(mode, None, |id| self.validate_add(id))?;
+        let permission = if mode == setup::Mode::Advanced {
+            workspace::Permission::Restricted
+        } else {
+            workspace::Permission::Paired(&offer)
+        };
+        self.add_local(settings, permission)?;
         eprintln!("已添加机器人。请在插件管理中启动；普通配对只授权你本人。");
         Ok(())
     }
 
+    #[cfg(test)]
     fn add(&self, settings: Settings) -> io::Result<Bot> {
+        self.add_local(settings, workspace::Permission::Legacy)
+    }
+
+    fn add_local(
+        &self,
+        settings: Settings,
+        permission: workspace::Permission<'_>,
+    ) -> io::Result<Bot> {
         let _catalogue = self.lock()?;
         self.validate_add(&settings.bot_id)?;
         self.migrate()?;
         let key = bridge::hash("bot", &[&settings.bot_id]);
         if let Some(slot) = self.slots()?.into_iter().find(|bot| bot.key == key) {
             let _worker = slot.state.acquire_runner()?;
+            permission.record(&slot.state, &settings)?;
             slot.state.write(slot.state.settings_name(), &settings)?;
             return Ok(slot);
         }
@@ -283,6 +311,7 @@ impl Manager {
             fs::set_permissions(staging.path(), fs::Permissions::from_mode(0o700))?;
         }
         let state = StateDir::open(staging.path())?;
+        permission.record(&state, &settings)?;
         state.write("settings.json", &settings)?;
         let target = directory.path().join(key);
         fs::rename(staging.path(), &target)?;
@@ -329,7 +358,14 @@ impl Manager {
                 .as_array()
                 .into_iter()
                 .flatten()
-                .map(|s| json!({"label":s["name"],"context_id":s["threadId"],"task_id":s["runId"]}))
+                .map(|s| {
+                    let mut view =
+                        json!({"label":s["name"],"context_id":s["threadId"],"task_id":s["runId"]});
+                    if s["mode"] == "tools" {
+                        view["mode"] = json!("tools");
+                    }
+                    view
+                })
                 .collect();
             rows.push(json!({"key":bot.key,"label":status["name"],"status":phase,"online":phase=="在线","actions":actions,"sessions":sessions}));
         }

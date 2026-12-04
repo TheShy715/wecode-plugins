@@ -23,12 +23,12 @@ from installed import (
 
 
 class Tui:
-    def __init__(self, root, launcher, profile, env, socket_name="tty.sock"):
+    def __init__(self, root, launcher, profile, env, socket_name="tty.sock", *, cwd=None):
         self.args = ["tmux", "-S", str(root / socket_name), "-f", "/dev/null"]
         line = shlex.join(["env", "-i", *(f"{k}={v}" for k, v in env.items()),
                            str(launcher), "--profile", str(profile)])
         self.mux("new-session", "-d", "-x", "120", "-y", "36", "-s", "fixture",
-                 "-c", str(root / "work"), line)
+                 "-c", str(cwd or root / "work"), line)
 
     def mux(self, *arguments):
         return subprocess.run([*self.args, *arguments], text=True, capture_output=True,

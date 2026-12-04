@@ -1,6 +1,10 @@
 //! Authorized WeCom event -> ordinary, durable local A2A task. No model/agent implementation here.
 mod admission;
 mod host;
+
+pub(crate) fn ordinary_task_reference(id: &str) -> Option<(&str, &str)> {
+    host::NativeReference::parse(id).map(|reference| (reference.thread, reference.run))
+}
 mod png;
 use crate::ledger::{Admission, Ledger, Row};
 pub use admission::Prepared;
@@ -218,6 +222,18 @@ impl Bridge {
         self.host.allowed = v;
         Ok(self)
     }
+    pub(crate) fn with_owner_channel(
+        mut self,
+        token: zeroize::Zeroizing<String>,
+        source: String,
+        binding: String,
+    ) -> Result<Self, BridgeError> {
+        self.host.native = Some(host::OwnerChannel::new(token, source, binding)?);
+        Ok(self)
+    }
+    fn no_tools(&self, input: &Inbound) -> bool {
+        self.host.allowed.is_empty() && !(input.group.is_none() && self.host.native.is_some())
+    }
     pub fn with_peer_id(mut self, id: String) -> Result<Self, BridgeError> {
         if !valid_id(&id) {
             return Err(BridgeError::Invalid);
@@ -313,10 +329,7 @@ impl Bridge {
                 )?);
             } else {
                 // Snapshot original target immediately. Never let Stop name a later task.
-                ready = Some(
-                    self.db
-                        .admit(&k, act, fence, self.host.allowed.is_empty())?,
-                );
+                ready = Some(self.db.admit(&k, act, fence, self.no_tools(v))?);
             }
         }
         Ok(Prepared {
@@ -418,19 +431,16 @@ impl Bridge {
         if let Some(row) = self.db.original(&k)? {
             return self.read(row, true).await;
         }
-        let api = self.host.interface(&self.db, true).await?;
-        if image.is_some() && !api.png {
-            return Err(BridgeError::UnsupportedImage);
-        }
+        let api = self
+            .host
+            .route(&self.db, v.group.is_none(), image.is_some())
+            .await?;
         let until = tokio::time::Instant::now() + Duration::from_secs(8);
         loop {
             if !still_current() {
                 return Err(BridgeError::Denied);
             }
-            match self
-                .db
-                .admit(&k, act, fence, self.host.allowed.is_empty())?
-            {
+            match self.db.admit(&k, act, fence, self.no_tools(v))? {
                 Admission::Original(row) => return self.read(row, true).await,
                 Admission::New(row) => {
                     return match self
@@ -468,16 +478,16 @@ impl Bridge {
                         continue;
                     }
                     if prev.task.is_none() || tokio::time::Instant::now() >= until {
-                        return self.refuse(&k).await;
+                        return self.refuse(&k, v).await;
                     }
                     tokio::time::sleep(Duration::from_millis(300)).await;
                 }
-                Admission::Refused => return self.refuse(&k).await,
+                Admission::Refused => return self.refuse(&k, v).await,
             }
         }
     }
-    async fn refuse(&self, k: &Key) -> Result<Reply, BridgeError> {
-        let row = self.db.refuse(k, self.host.allowed.is_empty())?;
+    async fn refuse(&self, k: &Key, input: &Inbound) -> Result<Reply, BridgeError> {
+        let row = self.db.refuse(k, self.no_tools(input))?;
         self.read(row, false).await
     }
     /// Read the task **bound to this incoming event**, not a caller-selected task or a newer turn.
@@ -496,7 +506,11 @@ impl Bridge {
         let Some(id) = r.task.as_deref() else {
             return Ok(None);
         };
-        let Ok(t) = self.host.inspect(&self.db, id, &r.context, false).await else {
+        let Ok(t) = self
+            .host
+            .inspect(&self.db, id, &r.context, &r.event, false)
+            .await
+        else {
             return Ok(None);
         };
         self.db.save_task(&r.event, id, t.state)?;
@@ -514,7 +528,11 @@ impl Bridge {
             return Ok(false);
         }
         // Intent is durable before the call. Lost CancelTask response is not retried; next operation is GetTask.
-        if let Ok(t) = self.host.inspect(&self.db, id, &r.context, true).await {
+        if let Ok(t) = self
+            .host
+            .inspect(&self.db, id, &r.context, &r.event, true)
+            .await
+        {
             self.db.save_task(&r.event, id, t.state)?
         }
         Ok(true)

@@ -26,7 +26,11 @@ impl Row {
     }
 
     fn unconfirmed_submission(&self) -> bool {
-        self.state == "unknown" && self.task.is_none()
+        self.state == "unknown"
+            && self
+                .task
+                .as_deref()
+                .is_none_or(|id| crate::bridge::ordinary_task_reference(id).is_some())
     }
 }
 pub(crate) enum Admission {
@@ -317,6 +321,7 @@ impl Ledger {
             State::Completed => "completed",
             State::Canceled => "canceled",
             State::Failed => "failed",
+            State::Unknown if crate::bridge::ordinary_task_reference(id).is_some() => "unknown",
             _ => return Err(BridgeError::Host),
         };
         self.tx(|t| {
@@ -339,7 +344,7 @@ impl Ledger {
         })
     }
     pub fn take_stop(&self, key: &str) -> Result<bool> {
-        Ok(self.conn()?.execute("UPDATE bot_inbox SET stop=2 WHERE event=?1 AND stop=1 AND state='working' AND task IS NOT NULL",[key])?==1)
+        Ok(self.conn()?.execute("UPDATE bot_inbox SET stop=2 WHERE event=?1 AND stop=1 AND state IN ('working','unknown') AND task IS NOT NULL",[key])?==1)
     }
     /// A transient indicator owns a separate durable send. It cannot consume the final
     /// result or appear after the task stopped, settled, or already produced a reply.

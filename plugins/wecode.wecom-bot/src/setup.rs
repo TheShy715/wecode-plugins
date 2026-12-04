@@ -27,25 +27,34 @@ pub(crate) fn error(message: impl Into<String>) -> io::Error {
     io::Error::other(Message(message.into()))
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Mode {
     Scan,
     Manual,
     Advanced,
+    ExistingProject,
 }
 
-pub(crate) fn select() -> io::Result<Mode> {
-    choose(io::stdin().lock(), io::stderr().lock())
+pub(crate) fn select(has_existing: bool) -> io::Result<Mode> {
+    choose(io::stdin().lock(), io::stderr().lock(), has_existing)
 }
 
-fn choose(mut input: impl io::BufRead, mut output: impl io::Write) -> io::Result<Mode> {
+fn choose(
+    mut input: impl io::BufRead,
+    mut output: impl io::Write,
+    has_existing: bool,
+) -> io::Result<Mode> {
     writeln!(
         output,
         "1  企业微信扫码（默认）\n2  手填 Bot ID 和 Secret\n3  高级手填（自定义范围）"
     )?;
+    if has_existing {
+        writeln!(output, "4  已配对机器人：查看或启用工作区（不用重新扫码）")?;
+    }
+    let choices = if has_existing { "1/2/3/4" } else { "1/2/3" };
     let mut choice = String::new();
     loop {
-        write!(output, "输入一个数字后按 Enter [1/2/3，默认 1]：")?;
+        write!(output, "输入一个数字后按 Enter [{choices}，默认 1]：")?;
         output.flush()?;
         choice.clear();
         if input.read_line(&mut choice)? == 0 {
@@ -55,7 +64,8 @@ fn choose(mut input: impl io::BufRead, mut output: impl io::Write) -> io::Result
             "" | "1" | "１" => return Ok(Mode::Scan),
             "2" | "２" => return Ok(Mode::Manual),
             "3" | "３" => return Ok(Mode::Advanced),
-            _ => writeln!(output, "只输入一个数字：1、2 或 3。")?,
+            "4" | "４" if has_existing => return Ok(Mode::ExistingProject),
+            _ => writeln!(output, "只输入一个数字：{choices}。")?,
         }
     }
 }
@@ -81,7 +91,7 @@ pub(crate) fn basic(
     let supplied = match mode {
         Mode::Scan => None,
         Mode::Manual => Some(manual()?),
-        Mode::Advanced => return Err(error("无效的基本配置模式。")),
+        Mode::Advanced | Mode::ExistingProject => return Err(error("无效的基本配置模式。")),
     };
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -245,18 +255,21 @@ mod tests {
     fn menu_accepts_fullwidth_and_reprompts_after_multiple_digits() {
         let mut output = Vec::new();
         assert_eq!(
-            choose("123\n２\n".as_bytes(), &mut output).unwrap(),
+            choose("123\n２\n".as_bytes(), &mut output, false).unwrap(),
             Mode::Manual
         );
         let output = String::from_utf8(output).unwrap();
         assert!(output.contains("只输入一个数字"));
         assert_eq!(output.matches("输入一个数字后按 Enter").count(), 2);
-        assert_eq!(choose(b"\n".as_slice(), io::sink()).unwrap(), Mode::Scan);
         assert_eq!(
-            choose("３\n".as_bytes(), io::sink()).unwrap(),
+            choose(b"\n".as_slice(), io::sink(), false).unwrap(),
+            Mode::Scan
+        );
+        assert_eq!(
+            choose("３\n".as_bytes(), io::sink(), false).unwrap(),
             Mode::Advanced
         );
-        assert!(choose(b"".as_slice(), io::sink()).is_err());
+        assert!(choose(b"".as_slice(), io::sink(), false).is_err());
     }
 
     #[tokio::test]

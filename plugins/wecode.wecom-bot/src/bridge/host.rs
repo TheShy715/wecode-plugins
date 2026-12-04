@@ -5,6 +5,9 @@ use reqwest::{Client, Response, Url, redirect};
 use serde_json::{Value, json};
 use std::{net::IpAddr, time::Duration};
 
+mod native;
+pub(super) use native::{NativeReference, OwnerChannel};
+
 pub(super) const TOOL_SCOPE: &str = "urn:wecode:a2a:tool-scope:v1";
 pub(super) struct Host {
     client: Client,
@@ -12,6 +15,11 @@ pub(super) struct Host {
     pub base: String,
     pub peer: Option<String>,
     pub allowed: Vec<String>,
+    pub native: Option<OwnerChannel>,
+}
+pub(super) enum Route<'a> {
+    Ordinary(&'a OwnerChannel),
+    A2a(Interface),
 }
 pub(super) struct Interface {
     pub(super) png: bool,
@@ -72,6 +80,7 @@ impl Host {
             slot,
             peer: None,
             allowed: vec![],
+            native: None,
         })
     }
     /// An advertised extension and strict SendMessage metadata independently fail closed at upgrade races.
@@ -202,7 +211,45 @@ impl Host {
         }
         body.get("result").cloned().ok_or(Fault::Uncertain)
     }
+    /// Only an owner-bound private chat may select the ordinary tool conversation.
+    /// Images are not sent by a different runtime in the middle of that conversation.
+    pub async fn route(
+        &self,
+        db: &Ledger,
+        direct: bool,
+        image: bool,
+    ) -> Result<Route<'_>, BridgeError> {
+        if direct && let Some(channel) = &self.native {
+            if image {
+                return Err(BridgeError::UnsupportedImage);
+            }
+            return Ok(Route::Ordinary(channel));
+        }
+        let api = self.interface(db, true).await?;
+        if image && !api.png {
+            return Err(BridgeError::UnsupportedImage);
+        }
+        Ok(Route::A2a(api))
+    }
+
     pub async fn send(
+        &self,
+        route: &Route<'_>,
+        event: &str,
+        context: &str,
+        text: &str,
+        png: Option<&[u8]>,
+    ) -> Result<Task, Fault> {
+        match route {
+            Route::Ordinary(channel) => channel
+                .send(self, context, event, text)
+                .await
+                .map(native::NativeTask::stored),
+            Route::A2a(api) => self.send_a2a(api, event, context, text, png).await,
+        }
+    }
+
+    async fn send_a2a(
         &self,
         api: &Interface,
         event: &str,
@@ -227,8 +274,24 @@ impl Host {
         db: &Ledger,
         id: &str,
         ctx: &str,
+        event: &str,
         cancel: bool,
     ) -> Result<Task, BridgeError> {
+        if id.starts_with(NativeReference::PREFIX) {
+            let reference = NativeReference::parse(id).ok_or(BridgeError::Conflict)?;
+            let channel = self.native.as_ref().ok_or(BridgeError::UnsupportedHost)?;
+            return channel
+                .inspect(
+                    self,
+                    ctx,
+                    event,
+                    Some((reference.thread, reference.run)),
+                    cancel,
+                )
+                .await
+                .map(native::NativeTask::stored)
+                .map_err(|_| BridgeError::Host);
+        }
         let api = self.interface(db, false).await?;
         let v = self
             .rpc(

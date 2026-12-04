@@ -81,6 +81,27 @@ pub async fn run(
         senders: vec![allowed.user.clone()],
         shared: false,
     });
+    let owner_channel = state
+        .channel_binding(&settings)?
+        .map(|binding| {
+            // Only the elected background worker receives this from the host.
+            // Never recover it from shared configuration or accept it from WeCom.
+            let token = std::env::var("WECODE_CHANNEL_SESSION_TOKEN")
+                .map(zeroize::Zeroizing::new)
+                .map_err(|_| io::Error::other("ordinary conversation host is unavailable"))?;
+            let source = crate::bridge::hash(
+                "scope",
+                &[
+                    "local",
+                    &settings.bot_id,
+                    "direct",
+                    "",
+                    &settings.private_user,
+                ],
+            );
+            Ok::<_, io::Error>((token, source, binding))
+        })
+        .transpose()?;
     let bridge = Arc::new(
         Bridge::open(
             &state.path().join("events.sqlite"),
@@ -93,6 +114,10 @@ pub async fn run(
             },
         )
         .and_then(|bridge| bridge.with_allowed_tools(std::mem::take(&mut settings.allowed_tools)))
+        .and_then(|bridge| match owner_channel {
+            Some((token, source, binding)) => bridge.with_owner_channel(token, source, binding),
+            None => Ok(bridge),
+        })
         .map_err(|_| io::Error::other("invalid task bridge configuration"))?,
     );
     let id = format!("{:032x}", fastrand::u128(..));

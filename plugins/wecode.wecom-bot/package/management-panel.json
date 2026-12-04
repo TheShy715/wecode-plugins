@@ -3,7 +3,7 @@
   "service": "wecom.bot.management",
   "command": "wecom-bot.manage",
   "title": "企微机器人",
-  "setup_label": "添加机器人",
+  "setup_label": "添加机器人 / 设置工作区",
   "key_field": "bot_key",
   "operation_field": "operation",
   "actions": [

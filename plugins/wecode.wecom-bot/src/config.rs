@@ -209,10 +209,10 @@ impl StateDir {
     }
 
     pub(crate) fn configure(
+        mode: crate::setup::Mode,
         host_port: Option<u16>,
         can_add: impl Fn(&str) -> io::Result<()>,
     ) -> io::Result<Settings> {
-        let mode = crate::setup::select()?;
         if matches!(mode, crate::setup::Mode::Advanced) {
             return Self::configure_advanced(host_port, can_add);
         }

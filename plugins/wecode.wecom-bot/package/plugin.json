@@ -1,7 +1,7 @@
 {
   "format": 1,
   "id": "wecode.wecom-bot",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "entry": "wecode-wecom-bot",
   "provides": [
     {
@@ -16,6 +16,8 @@
   "requires": [],
   "host_requires": [
     "background.service.v1",
-    "a2a.tool-scope.v1"
+    "a2a.tool-scope.v1",
+    "channel.workspace.v1",
+    "channel.tool-conversation.v1"
   ]
 }

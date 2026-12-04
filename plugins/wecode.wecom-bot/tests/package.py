@@ -16,7 +16,7 @@ with archive.open("rb") as source:
 manifest = json.loads((package / "plugin.json").read_bytes())
 entry = manifest["entry"]
 assert manifest["id"] == "wecode.wecom-bot"
-assert set(manifest["host_requires"]) == {"background.service.v1", "a2a.tool-scope.v1"}
+assert set(manifest["host_requires"]) == {"background.service.v1", "a2a.tool-scope.v1", "channel.workspace.v1", "channel.tool-conversation.v1"}
 expected = {entry, "plugin.json", "commands.json", "command-forms.json", "chat-tools.json", "management-panel.json", "THIRD-PARTY-NOTICES.txt"}
 with zipfile.ZipFile(archive) as packed:
     assert len(packed.infolist()) == len(expected)
