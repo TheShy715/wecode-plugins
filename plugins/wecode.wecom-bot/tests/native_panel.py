@@ -171,11 +171,14 @@ async def exercise(root, opts):
             await screen.select(label(bots[0].bot))
             await screen.select("私聊")
             await screen.wait("Stock: 13/3")
-            sent_count=len(bots[0].posts)+len(bots[0].notices)
+            def wire_count():
+                return [sum(len(frames) for frames in bot.posts.values()) + len(bot.notices)
+                        for bot in bots]
+            sent_count=wire_count()
             screen.text(FOLLOW)
             await screen.wait("Corrected heading; earlier reconciliation retained.")
             assert len(model.requests)==4
-            assert len(bots[0].posts)+len(bots[0].notices)==sent_count
+            assert wire_count()==sent_count
             await bots[0].emit("waiting", WAIT)
             await bots[0].wait(model.entered.is_set, "A model is in flight")
             await screen.wait(WAIT)

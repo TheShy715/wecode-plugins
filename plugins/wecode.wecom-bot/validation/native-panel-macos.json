@@ -15,5 +15,19 @@
   "actual_qr_scanned_or_bound": false,
   "fixed_model": true,
   "reproduction": "python3 -B tests/native_panel.py --fixture-bin /path/to/fixture --launcher /path/to/installed/wecode --native-continuation --qr-smoke",
-  "scope": "Two Bot accounts were synthetic and registered privately with the terminal advanced entry. The commercial QR was displayed and cancelled, with no commercial binding or task. Native local continuation only after previous task settled; in-flight Stop tested."
+  "scope": "Two Bot accounts were synthetic and registered privately with the terminal advanced entry. The commercial QR was displayed and cancelled, with no commercial binding or task. Native local continuation only after previous task settled; in-flight Stop tested.",
+  "integrated_recheck": {
+    "host_app_sha256": "2439bb90ed6b1cfef12909ef8ff06f67b7e89747b15bc91e3ff4c981c6cd64aa",
+    "fixture_author_sha256": "3043f594afc457f81b94c0096f208bd6650cecfadde28c941d8aa5711c70d03a",
+    "both_added_in_plugins": true,
+    "both_online": true,
+    "selected_original_native_history": true,
+    "other_bot_history_absent": true,
+    "model_requests": 5,
+    "real_wecom": false,
+    "native_local_continuation_and_precise_stop": true,
+    "installed_candidate": "dev-f08f6a41026f4d4d",
+    "official_qr_render_and_cancel": true,
+    "outbound_check": "Total wire frames for both Bot peers remained unchanged during local-only continuation."
+  }
 }
