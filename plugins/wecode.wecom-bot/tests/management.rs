@@ -91,3 +91,34 @@ fn natural_language_tool_uses_same_secret_free_status_and_cannot_start_unconfigu
     assert!(!output.contains("forbidden-model-input"));
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
 }
+
+#[test]
+fn management_list_is_read_only_and_rejects_all_arguments() {
+    let (dir, state) = fixture();
+    let provider = json!({"package":"wecode.wecom-bot","artifact":"test",
+        "service":"wecom.bot.management","api_major":1,"process_generation":"one"});
+    let call = |arguments| {
+        json!({"version":1,"message":{"kind":"call","request":{
+        "address":{"provider":provider,"call":{"task":{"instance":"local","task":"management-read"},"epoch":0,"invocation":"list"}},
+        "method":"management.list","arguments":arguments}}})
+    };
+    let frames = format!(
+        "{}\n{}\n",
+        call(json!({})),
+        call(json!({"secret":"never-print-it"}))
+    );
+    let mut output = Vec::new();
+    management::serve(&state, Cursor::new(frames), &mut output).unwrap();
+    let output = String::from_utf8(output).unwrap();
+    assert!(!output.contains("never-print-it"));
+    let replies: Vec<serde_json::Value> = output
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(
+        replies[0]["message"]["outcome"]["value"],
+        json!({"rows":[]})
+    );
+    assert_eq!(replies[1]["message"]["outcome"]["code"], "invalid_argument");
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+}

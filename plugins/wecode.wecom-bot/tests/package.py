@@ -17,7 +17,7 @@ manifest = json.loads((package / "plugin.json").read_bytes())
 entry = manifest["entry"]
 assert manifest["id"] == "wecode.wecom-bot"
 assert set(manifest["host_requires"]) == {"background.service.v1", "a2a.tool-scope.v1"}
-expected = {entry, "plugin.json", "commands.json", "command-forms.json", "chat-tools.json", "THIRD-PARTY-NOTICES.txt"}
+expected = {entry, "plugin.json", "commands.json", "command-forms.json", "chat-tools.json", "management-panel.json", "THIRD-PARTY-NOTICES.txt"}
 with zipfile.ZipFile(archive) as packed:
     assert len(packed.infolist()) == len(expected)
     assert set(packed.namelist()) == expected
@@ -26,6 +26,13 @@ with zipfile.ZipFile(archive) as packed:
         assert stat.S_ISREG(permissions)
         assert stat.S_IMODE(permissions) == (0o755 if info.filename == entry else 0o644)
         assert packed.read(info) == (package / info.filename).read_bytes()
+panel = json.loads((package / "management-panel.json").read_bytes())
+commands = json.loads((package / "commands.json").read_bytes())["commands"]
+assert panel["format"] == 1 and any(
+    command["name"] == panel["command"] and command["service"] == panel["service"]
+    for command in commands
+)
+assert [action["id"] for action in panel["actions"]] == ["start", "stop", "rename", "unbind"]
 assert "tokio-tungstenite" in (package / "THIRD-PARTY-NOTICES.txt").read_text()
 fixture = subprocess.run(
     [str(package / entry), "serve-fixture", "--state", "/unused", "--peer", "127.0.0.1:1"],

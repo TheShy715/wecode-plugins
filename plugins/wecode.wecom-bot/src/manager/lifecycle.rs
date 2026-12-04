@@ -1,0 +1,78 @@
+use super::{Bot, Manager};
+use crate::{config::StateDir, runner, wire::Endpoint};
+use std::{collections::HashMap, io, time::Duration};
+use tokio::{
+    sync::{oneshot, watch},
+    task::JoinSet,
+};
+
+struct Running {
+    revision: String,
+    stop: watch::Sender<bool>,
+}
+
+pub(crate) fn serve(
+    state: StateDir,
+    port: u16,
+    mut eof: oneshot::Receiver<()>,
+) -> Result<(), &'static str> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|_| "channel runtime unavailable")?;
+    runtime.block_on(async move {
+        let manager=Manager::new(state);
+        let mut running=HashMap::<String,Running>::new();
+        let mut workers=JoinSet::new();
+        let mut terminal=HashMap::<String,(Bot,String)>::new();
+        let mut tick=tokio::time::interval(Duration::from_millis(125));
+        let outcome: io::Result<()> = loop {
+            tokio::select! {
+                biased;
+                _ = &mut eof => break Ok(()),
+                Some(result)=workers.join_next(), if !workers.is_empty() => {
+                    let Ok((bot,revision,stopped)): Result<(Bot,String,bool),_> = result else {
+                        break Err(io::Error::other("channel worker failed"));
+                    };
+                    running.remove(&bot.key);
+                    if !stopped {
+                        terminal.insert(bot.key.clone(), (bot, revision));
+                    }
+                }
+                _ = tick.tick() => {
+                    let Ok(_lease) = manager.lock() else { continue; };
+                    if manager.migrate().is_err() {continue;}
+                    let bots=match manager.slots(){Ok(bots)=>bots,Err(error)=>break Err(error)};
+                    // Retire a failed connection's own start revision only.
+                    // Temporary storage contention never blocks healthy workers.
+                    terminal.retain(|_,(bot,revision)| match bot.desired() {
+                        Ok(Some(wanted)) if &wanted == revision => bot.stop().is_err(),
+                        Ok(_) => false,
+                        Err(_) => true,
+                    });
+                    if let Err(error)=manager.reconcile_lease(&bots) {break Err(error); }
+                    for bot in bots {
+                        let Ok(wanted)=bot.desired() else {continue};
+                        if let Some(slot)=running.get(&bot.key) {
+                            if wanted.as_ref()!=Some(&slot.revision) {slot.stop.send_replace(true);}
+                            continue
+                        }
+                        let Some(revision)=wanted else {continue};
+                        if terminal.contains_key(&bot.key) {continue;}
+                        let (stop,mut stopped)=watch::channel(false);
+                        running.insert(bot.key.clone(),Running{revision:revision.clone(),stop});
+                        workers.spawn(async move {
+                            let _ = runner::run(bot.state.clone(),Endpoint::official(),Some(port),async {
+                                let _ = stopped.changed().await;
+                            }).await;
+                            (bot,revision,*stopped.borrow())
+                        });
+                    }
+                }
+            }
+        };
+        for slot in running.values(){slot.stop.send_replace(true);}
+        while workers.join_next().await.is_some() {}
+        outcome
+    }).map_err(|_| "managed channel catalogue unavailable")
+}

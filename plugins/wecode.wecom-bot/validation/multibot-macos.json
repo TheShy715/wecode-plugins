@@ -1,0 +1,31 @@
+{
+  "dual": {
+    "evidence": "installed host, two supervised synthetic Bot WebSockets and fixed HTTP model",
+    "host_app_sha256": "f7bd131eec7c924b55c5867ded7e28bfcb92b433ac4370b7f0f93fc302b4fa54",
+    "fixture_author_sha256": "28c8972252361b1814cfee5b6e6c6bcee63cdd88ce90e2abacb7528034d740bd",
+    "same_remote_id_independent_tasks": true,
+    "both_online": true,
+    "local_task_contexts_distinct": true,
+    "first_stop_preserved_second": true,
+    "first_auth_rejection_preserved_second": true,
+    "first_unbind_preserved_second": true,
+    "first_subscriptions": 1,
+    "second_subscriptions": 2,
+    "cold_redelivery_extra_model_requests": 0,
+    "model_http_requests": 3,
+    "real_wecom": false
+  },
+  "automatic_lifetime": {
+    "evidence": "ordinary installed WeCode TUI and two synthetic Bot WebSockets",
+    "host_app_sha256": "f7bd131eec7c924b55c5867ded7e28bfcb92b433ac4370b7f0f93fc302b4fa54",
+    "both_online": true,
+    "tui_exited_before_both_model_tasks": true,
+    "first_stop_preserved_second": true,
+    "first_auth_rejection_preserved_second": true,
+    "first_unbind_preserved_second": true,
+    "automatic_app_ended_after_last_stop": true,
+    "model_http_requests": 3,
+    "real_wecom": false
+  },
+  "known_scope": "Apple Silicon; actual installed baseline App and TUI opened/exited normally; management mutations for this backend slice used the existing public command API, not the new in-TUI management panel. All bot peers and model replies fixed. No real accounts or paid models."
+}

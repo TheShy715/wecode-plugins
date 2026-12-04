@@ -3,17 +3,28 @@
   "tools": [
     {
       "name": "wecom_bot_manage",
-      "description": "检查、启动或停止本机已安装且事先获准的企微机器人连接。查询无需连接；只在用户明确要求时执行 start 或 stop。不接收或返回 Bot ID、密钥、聊天正文或地址；首次配置使用本机 wecode plugins setup。",
+      "description": "查看已添加的机器人；使用对应 bot_key 查询、启动、停止或重命名。只有用户明确要求时才启动、停止、重命名或解绑。不接收或返回 Bot ID、密钥或聊天正文。首次授权使用本机私密设置。",
       "parameters": {
         "type": "object",
         "properties": {
           "operation": {
             "type": "string",
             "enum": [
+              "list",
               "status",
               "start",
-              "stop"
+              "stop",
+              "rename",
+              "unbind"
             ]
+          },
+          "bot_key": {
+            "type": "string",
+            "description": "list 返回的不透明本机标识；有多个机器人时必填。"
+          },
+          "name": {
+            "type": "string",
+            "description": "rename 使用的新显示名。"
           }
         },
         "required": [

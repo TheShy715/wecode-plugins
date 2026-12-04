@@ -1,0 +1,523 @@
+//! One supervised package, independent bot slots. The old ledger stays in
+//! place: only the old settings name is retired so an old binary fails closed
+//! instead of mistaking another bot's aggregate lease for an old start.
+mod lifecycle;
+
+use crate::{
+    bridge,
+    config::{Settings, StateDir},
+    setup,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    fs::{self, File},
+    io,
+    path::PathBuf,
+};
+
+const SLOTS: &str = "bots";
+const DESIRED: &str = "desired.json";
+const MAX_BOTS: usize = 16;
+
+fn valid_key(key: &str) -> bool {
+    key.strip_prefix("wb-bot-").is_some_and(|body| {
+        body.len() == 64
+            && body
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    })
+}
+
+#[derive(Clone)]
+pub(crate) struct Bot {
+    pub key: String,
+    pub state: StateDir,
+    legacy_unmigrated: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Desired {
+    revision: String,
+}
+
+impl Bot {
+    fn from_state(state: StateDir, legacy_unmigrated: bool) -> io::Result<Self> {
+        let key = bridge::hash("bot", &[&state.settings()?.bot_id]);
+        Ok(Self {
+            key,
+            state,
+            legacy_unmigrated,
+        })
+    }
+
+    fn desired(&self) -> io::Result<Option<String>> {
+        if self.legacy_unmigrated {
+            return Ok(self.state.background_enabled()?.then(|| "legacy".into()));
+        }
+        Ok(self
+            .state
+            .read::<Desired>(DESIRED)?
+            .map(|item| item.revision))
+    }
+
+    fn start(&self) -> io::Result<()> {
+        if self.desired()?.is_none() {
+            self.state.write(
+                DESIRED,
+                &Desired {
+                    revision: format!("{:032x}", fastrand::u128(..)),
+                },
+            )?;
+        }
+        Ok(())
+    }
+
+    fn stop(&self) -> io::Result<()> {
+        match fs::remove_file(self.state.path().join(DESIRED)) {
+            Ok(()) => File::open(self.state.path())?.sync_all(),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e),
+        }
+    }
+
+    fn label(&self) -> io::Result<String> {
+        Ok(self
+            .state
+            .read::<String>("name.json")?
+            .unwrap_or_else(|| format!("机器人 {}", &self.key[self.key.len() - 8..])))
+    }
+
+    fn status(&self) -> io::Result<Value> {
+        let mut v = self.state.status()?;
+        v["bot_key"] = json!(self.key);
+        v["name"] = json!(self.label()?);
+        v["start_requested"] = json!(self.desired()?.is_some());
+        if !self.state.configured()? {
+            v["phase"] = json!("authorization_required");
+            v["sessions"] = json!([]);
+            return Ok(v);
+        }
+        let settings = self.state.settings()?;
+        let mut sessions = Vec::new();
+        for (name, mode, room) in std::iter::once(("私聊", "direct", "")).chain(
+            settings
+                .allowed_group
+                .as_deref()
+                .map(|room| ("已授权群聊", "group-member", room)),
+        ) {
+            let scope = bridge::hash(
+                "scope",
+                &[
+                    "local",
+                    &settings.bot_id,
+                    mode,
+                    room,
+                    &settings.private_user,
+                ],
+            );
+            if let Ok(Some((context, task))) = crate::ledger::Ledger::current_reference(
+                &self.state.path().join("events.sqlite"),
+                &scope,
+            ) {
+                sessions.push(json!({"name":name,"mode":"a2a","threadId":context,"runId":task}));
+            }
+        }
+        v["sessions"] = json!(sessions);
+        Ok(v)
+    }
+}
+
+pub(crate) struct Manager(StateDir);
+
+impl Manager {
+    pub fn new(root: StateDir) -> Self {
+        Self(root)
+    }
+    fn directory(&self) -> PathBuf {
+        self.0.path().join(SLOTS)
+    }
+    fn slots(&self) -> io::Result<Vec<Bot>> {
+        let mut roots = Vec::new();
+        if self.0.legacy().configured()? {
+            roots.push(Bot::from_state(self.0.legacy(), false)?);
+        } else if self.0.configured()? {
+            roots.push(Bot::from_state(self.0.clone(), true)?);
+        } else if let Some(key) = self.0.read::<String>("legacy-key.json")?
+            && valid_key(&key)
+        {
+            roots.push(Bot {
+                key,
+                state: self.0.legacy(),
+                legacy_unmigrated: false,
+            });
+        }
+        let dir = match StateDir::open(&self.directory()) {
+            Ok(dir) => dir,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(roots),
+            Err(e) => return Err(e),
+        };
+        for row in fs::read_dir(dir.path())? {
+            let row = row?;
+            let Some(name) = row.file_name().into_string().ok() else {
+                continue;
+            };
+            if !valid_key(&name) {
+                continue;
+            }
+            let state = StateDir::open(&row.path())?;
+            let bot = if state.configured()? {
+                Bot::from_state(state, false)?
+            } else {
+                Bot {
+                    key: name.clone(),
+                    state,
+                    legacy_unmigrated: false,
+                }
+            };
+            if bot.key != name || roots.iter().any(|r| r.key == name) || roots.len() == MAX_BOTS {
+                return Err(io::Error::other("invalid bot catalogue identity"));
+            }
+            roots.push(bot);
+        }
+        roots.sort_by(|a, b| a.key.cmp(&b.key));
+        Ok(roots)
+    }
+
+    fn lock(&self) -> io::Result<File> {
+        self.0.acquire_lock("catalogue.lock")
+    }
+
+    fn migrate(&self) -> io::Result<()> {
+        if self.0.legacy().configured()? || !self.0.configured()? {
+            return Ok(());
+        }
+        let _old_exclusive = self.0.acquire_runner()?;
+        let desired = self.0.background_enabled()?;
+        // Prepare the desired state before the atomic settings rename. Before
+        // rename, the old-format marker is still the sole source of truth.
+        let old = Bot::from_state(self.0.clone(), true)?;
+        old.stop()?;
+        self.0.write("legacy-key.json", &old.key)?;
+        if desired {
+            self.0.write(
+                DESIRED,
+                &Desired {
+                    revision: format!("{:032x}", fastrand::u128(..)),
+                },
+            )?;
+        }
+        fs::rename(
+            self.0.path().join("settings.json"),
+            self.0.path().join("legacy-settings.json"),
+        )?;
+        File::open(self.0.path())?.sync_all()
+    }
+
+    fn reconcile_lease(&self, bots: &[Bot]) -> io::Result<()> {
+        for bot in bots {
+            if bot.desired()?.is_some() {
+                if !self.0.background_enabled()? {
+                    self.0.mark_background()?;
+                }
+                return Ok(());
+            }
+        }
+        self.0.disable_background()
+    }
+
+    fn validate_add(&self, id: &str) -> io::Result<()> {
+        let key = bridge::hash("bot", &[id]);
+        let bots = self.slots()?;
+        if let Some(existing) = bots.iter().find(|bot| bot.key == key) {
+            return if existing.state.configured()? {
+                Err(setup::error("这个机器人已添加。更换凭据前请先停止并解绑。"))
+            } else {
+                Ok(())
+            };
+        }
+        if bots.len() >= MAX_BOTS {
+            return Err(setup::error("已达到本机机器人数量上限。"));
+        }
+        Ok(())
+    }
+
+    pub fn setup(&self) -> io::Result<()> {
+        // Do not hold the catalogue or runner lock while a user scans. One
+        // process may nevertheless perform private setup at a time.
+        let _setup = self.0.acquire_lock("setup.lock")?;
+        let settings = StateDir::configure(None, |id| self.validate_add(id))?;
+        self.add(settings)?;
+        eprintln!("已添加机器人。请在插件管理中启动；普通配对只授权你本人。");
+        Ok(())
+    }
+
+    fn add(&self, settings: Settings) -> io::Result<Bot> {
+        let _catalogue = self.lock()?;
+        self.validate_add(&settings.bot_id)?;
+        self.migrate()?;
+        let key = bridge::hash("bot", &[&settings.bot_id]);
+        if let Some(slot) = self.slots()?.into_iter().find(|bot| bot.key == key) {
+            let _worker = slot.state.acquire_runner()?;
+            slot.state.write(slot.state.settings_name(), &settings)?;
+            return Ok(slot);
+        }
+        let path = self.directory();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            match fs::DirBuilder::new().mode(0o700).create(&path) {
+                Ok(()) => File::open(self.0.path())?.sync_all()?,
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(e),
+            }
+        }
+        let directory = StateDir::open(&path)?;
+        let staging = tempfile::Builder::new()
+            .prefix(".new-")
+            .tempdir_in(directory.path())?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(staging.path(), fs::Permissions::from_mode(0o700))?;
+        }
+        let state = StateDir::open(staging.path())?;
+        state.write("settings.json", &settings)?;
+        let target = directory.path().join(key);
+        fs::rename(staging.path(), &target)?;
+        File::open(directory.path())?.sync_all()?;
+        Bot::from_state(StateDir::open(&target)?, false)
+    }
+
+    pub fn list(&self) -> io::Result<Value> {
+        let mut entries = Vec::new();
+        for bot in self.slots()? {
+            entries.push(bot.status()?);
+        }
+        Ok(json!({"bots":entries}))
+    }
+
+    pub fn panel(&self) -> io::Result<Value> {
+        let mut rows = Vec::new();
+        for bot in self.slots()? {
+            let status = bot.status()?;
+            let actions: &[&str] = if status["configured"] != true {
+                &[]
+            } else if status["start_requested"] == true {
+                &["stop", "rename"]
+            } else if status["running"] == true {
+                &[]
+            } else {
+                &["start", "rename", "unbind"]
+            };
+            let phase = match (
+                status["phase"].as_str(),
+                status["running"] == true,
+                status["start_requested"] == true,
+            ) {
+                (Some("authorization_required"), _, _) => "待授权",
+                (_, true, false) => "正在停止",
+                (Some("online"), true, true) => "在线",
+                (Some("reconnecting"), true, true) => "正在重连",
+                (Some("displaced"), false, false) => "连接被替换",
+                (Some("unauthorized"), false, false) => "认证失败",
+                (_, _, true) => "正在连接",
+                _ => "已停止",
+            };
+            let sessions: Vec<_> = status["sessions"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|s| json!({"label":s["name"],"context_id":s["threadId"],"task_id":s["runId"]}))
+                .collect();
+            rows.push(json!({"key":bot.key,"label":status["name"],"status":phase,"online":phase=="在线","actions":actions,"sessions":sessions}));
+        }
+        Ok(json!({"rows":rows}))
+    }
+
+    pub fn call(
+        &self,
+        op: &str,
+        target: Option<&str>,
+        label: Option<&str>,
+    ) -> io::Result<Option<Value>> {
+        if op == "list" {
+            return self.list().map(Some);
+        }
+        let _write = if op == "status" {
+            None
+        } else {
+            Some(self.lock()?)
+        };
+        let mut bots = self.slots()?;
+        let Some(key) = target
+            .or_else(|| {
+                if bots.len() == 1 {
+                    Some(bots[0].key.as_str())
+                } else {
+                    None
+                }
+            })
+            .map(str::to_owned)
+        else {
+            if bots.is_empty() && op == "status" {
+                return Ok(Some(
+                    json!({"configured":false,"running":false,"phase":"offline","start_requested":false}),
+                ));
+            }
+            return Ok(None);
+        };
+        if op != "status" && bots.iter().any(|bot| bot.key == key) {
+            self.migrate()?;
+            bots = self.slots()?;
+        }
+        let Some(bot) = bots.iter().find(|bot| bot.key == key) else {
+            return Ok(None);
+        };
+        let value = match op {
+            "status" => bot.status()?,
+            "start" => {
+                // A missing/invalid credential is never a keepalive.
+                drop(bot.state.settings()?);
+                // A crash before desired persistence may leave only a
+                // harmless lease marker. The supervisor reconciles it.
+                self.0.mark_background()?;
+                bot.start()?;
+                bot.status()?
+            }
+            "stop" => {
+                bot.stop()?;
+                self.reconcile_lease(&bots)?;
+                let mut status = bot.status()?;
+                status["stop_requested"] = status["running"].clone();
+                status["background_disabled"] = json!(true);
+                status
+            }
+            "unbind" if target.is_some() => {
+                if bot.desired()?.is_some() {
+                    return Err(setup::error("请先停止该机器人再解绑。"));
+                }
+                let worker = bot.state.acquire_runner()?;
+                if bot.state.configured()? {
+                    fs::remove_file(bot.state.path().join(bot.state.settings_name()))?;
+                    File::open(bot.state.path())?.sync_all()?;
+                }
+                drop(worker);
+                bot.status()?
+            }
+            "rename" => {
+                let label = label.unwrap_or_default().trim();
+                if label.is_empty() || label.len() > 120 || label.chars().any(char::is_control) {
+                    return Err(setup::error("名称必须为 1–120 字节，不能含控制字符。"));
+                }
+                bot.state.write("name.json", &label)?;
+                bot.status()?
+            }
+            _ => return Ok(None),
+        };
+        Ok(Some(value))
+    }
+}
+pub(crate) use lifecycle::serve;
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    fn fixture() -> (tempfile::TempDir, Manager) {
+        let directory = tempfile::tempdir().unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        let state = StateDir::open(directory.path()).unwrap();
+        (directory, Manager::new(state))
+    }
+
+    fn settings(bot: &str) -> Settings {
+        serde_json::from_value(json!({"version":1,"bot_id":bot,"secret":"synthetic-test-secret","private_user":"tester"})).unwrap()
+    }
+
+    #[test]
+    fn legacy_preserves_original_ledger_and_enabled_intent_without_rollback_ambiguity() {
+        let (_root, manager) = fixture();
+        manager
+            .0
+            .write("settings.json", &settings("fixture-legacy"))
+            .unwrap();
+        manager.0.mark_background().unwrap();
+        fs::write(
+            manager.0.path().join("events.sqlite"),
+            "original ledger bytes",
+        )
+        .unwrap();
+        let before = manager.list().unwrap();
+        let key = before["bots"][0]["bot_key"].as_str().unwrap();
+        assert_eq!(before["bots"][0]["start_requested"], true);
+        // A refresh alone never migrates or starts the author.
+        assert!(manager.0.configured().unwrap());
+        let active = manager.0.acquire_runner().unwrap();
+        assert!(manager.add(settings("fixture-new")).is_err());
+        assert!(manager.0.configured().unwrap());
+        drop(active);
+        let added = manager.add(settings("fixture-new")).unwrap();
+        assert!(!manager.0.configured().unwrap()); // previous executable now refuses start
+        assert_eq!(
+            fs::read(manager.0.path().join("events.sqlite")).unwrap(),
+            b"original ledger bytes"
+        );
+        assert_ne!(added.key, key);
+        assert_eq!(
+            manager.call("status", Some(key), None).unwrap().unwrap()["start_requested"],
+            true
+        );
+        assert!(manager.add(settings("fixture-legacy")).is_err());
+        assert!(
+            !manager
+                .list()
+                .unwrap()
+                .to_string()
+                .contains("synthetic-test-secret")
+        );
+    }
+
+    #[test]
+    fn targets_and_aggregate_lease_are_independent() {
+        let (_root, manager) = fixture();
+        let a = manager.add(settings("fixture-a")).unwrap();
+        let b = manager.add(settings("fixture-b")).unwrap();
+        assert!(manager.call("start", None, None).unwrap().is_none());
+        assert!(
+            manager
+                .call("start", Some("../bots"), None)
+                .unwrap()
+                .is_none()
+        );
+        manager.call("start", Some(&a.key), None).unwrap();
+        manager.call("start", Some(&b.key), None).unwrap();
+        let b_revision = b.desired().unwrap();
+        assert!(manager.0.background_enabled().unwrap());
+        manager.call("stop", Some(&a.key), None).unwrap();
+        assert!(manager.0.background_enabled().unwrap());
+        assert!(a.desired().unwrap().is_none());
+        assert_eq!(b.desired().unwrap(), b_revision);
+        manager
+            .call("rename", Some(&b.key), Some("工作机器人"))
+            .unwrap();
+        assert_eq!(b.label().unwrap(), "工作机器人");
+        manager.call("stop", Some(&b.key), None).unwrap();
+        assert!(!manager.0.background_enabled().unwrap());
+        fs::write(b.state.path().join("events.sqlite"), "ledger survives").unwrap();
+        let result = manager.call("unbind", Some(&b.key), None).unwrap().unwrap();
+        assert_eq!(result["configured"], false);
+        assert_eq!(result["phase"], "authorization_required");
+        assert!(manager.call("start", Some(&b.key), None).is_err());
+        let rebound = manager.add(settings("fixture-b")).unwrap();
+        assert_eq!(rebound.key, b.key);
+        assert_eq!(rebound.state.path(), b.state.path());
+        assert_eq!(
+            fs::read(b.state.path().join("events.sqlite")).unwrap(),
+            b"ledger survives"
+        );
+        assert!(rebound.desired().unwrap().is_none());
+    }
+}

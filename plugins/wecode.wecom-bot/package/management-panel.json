@@ -1,0 +1,15 @@
+{
+  "format": 1,
+  "service": "wecom.bot.management",
+  "command": "wecom-bot.manage",
+  "title": "企微机器人",
+  "setup_label": "添加机器人",
+  "key_field": "bot_key",
+  "operation_field": "operation",
+  "actions": [
+    { "id": "start", "label": "启动" },
+    { "id": "stop", "label": "停止" },
+    { "id": "rename", "label": "重命名", "field": { "key": "name", "label": "新名称" } },
+    { "id": "unbind", "label": "解绑" }
+  ]
+}

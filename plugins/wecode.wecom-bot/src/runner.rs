@@ -31,21 +31,6 @@ pub fn serve(state: StateDir, endpoint: Endpoint) -> Result<(), &'static str> {
     .map_err(|_| "channel stopped because local state or its approved host is unavailable")
 }
 
-pub fn serve_managed(
-    state: StateDir,
-    port: u16,
-    eof: tokio::sync::oneshot::Receiver<()>,
-) -> Result<(), &'static str> {
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|_| "failed to initialize channel runtime")?;
-    rt.block_on(run(state, Endpoint::official(), Some(port), async {
-        let _ = eof.await;
-    }))
-    .map_err(|_| "managed channel stopped because private state or its host is unavailable")
-}
-
 pub async fn run(
     state: StateDir,
     endpoint: Endpoint,
@@ -150,11 +135,8 @@ pub async fn run(
                             break Err(error);
                         }
                         if ended {
-                            // Stop is sticky after replacement, auth rejection or
-                            // exhausted transport retries. A new explicit start is required.
-                            if host_port.is_some() {
-                                state.disable_background()?;
-                            }
+                            // The supervising catalogue settles only this bot's start
+                            // revision. Never remove the package-level host lease here.
                             return Ok(());
                         }
                     }

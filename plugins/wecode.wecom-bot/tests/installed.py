@@ -31,12 +31,12 @@ def api(base,path,data=None):
                 headers={"Content-Type":"application/json","x-wecode-local-request":"1"})
     with build_opener(ProxyHandler({})).open(req,timeout=10) as res: return json.load(res)
 
-def setup_tty(exe,profile,media_origin=""):
+def setup_tty(exe,profile,media_origin="",bot=BOT):
     # Separate helper process; no fork of an active thread pool. Only generated fixture values.
     import pty
     pid,fd=pty.fork()
     if pid==0: os.execv(exe,[exe,"plugins","setup",PKG,"--profile",profile])
-    expected=[("输入一个数字","3"),("Bot ID",BOT),("Bot Secret",DUMMY),("userid",MEMBER),("chatid",ROOM),
+    expected=[("输入一个数字","3"),("Bot ID",bot),("Bot Secret",DUMMY),("userid",MEMBER),("chatid",ROOM),
               ("工具名","inventory_count"),("HTTPS",media_origin),("notify",""),("approve","approve")]
     try:
         buf=b"";end=time.monotonic()+25
@@ -51,7 +51,7 @@ def setup_tty(exe,profile,media_origin=""):
             buf=b"";time.sleep(.12);os.write(fd,(value+"\n").encode())
         for _ in range(225):
             done,status=os.waitpid(pid,os.WNOHANG)
-            if done: assert os.waitstatus_to_exitcode(status)==0,"private setup failed"; return
+            if done: assert os.waitstatus_to_exitcode(status)==0, "private setup failed: "+buf.decode(errors="replace").replace(DUMMY,"[fixture]"); return
             if select.select([fd],[],[],.05)[0]:
                 try:buf+=os.read(fd,4096)
                 except OSError:pass
@@ -60,6 +60,35 @@ def setup_tty(exe,profile,media_origin=""):
         os.close(fd)
         try: os.kill(pid,signal.SIGKILL)
         except ProcessLookupError: pass
+
+def tui_fixture(exe,profile):
+    """Own a real native TUI; wait for the harness's quit request, then reap."""
+    import pty, fcntl, termios
+    pid,fd=pty.fork()
+    if pid==0:
+        os.chdir(pathlib.Path(profile).parent/"work")
+        os.execv(exe,[exe,"--profile",profile])
+    try:
+        fcntl.ioctl(fd,termios.TIOCSWINSZ,struct.pack("HHHH",36,120,0,0))
+        quit_requested=False
+        while True:
+            done,status=os.waitpid(pid,os.WNOHANG)
+            if done:
+                assert quit_requested,"TUI exited during fixture"
+                assert os.waitstatus_to_exitcode(status)==0,"TUI did not exit cleanly"
+                return
+            ready=select.select([fd]+([] if quit_requested else [sys.stdin.buffer]),[],[],.1)[0]
+            if sys.stdin.buffer in ready:
+                sys.stdin.buffer.read(1)
+                quit_requested=True
+                os.write(fd,b"\x11")
+            if fd in ready:
+                try:os.read(fd,8192)
+                except OSError: pass
+    finally:
+        os.close(fd)
+        try:os.kill(pid,signal.SIGTERM)
+        except ProcessLookupError:pass
 
 def author_tool(root):
     # A real narrowly scoped file operation. Source and artifact are fixed local paths, not remote input.
@@ -140,9 +169,10 @@ class Model(http.server.BaseHTTPRequestHandler):
 
 class Synthetic:
     """Tiny bounded server for fixture RFC6455 TEXT frames; production uses tungstenite TLS."""
-    def __init__(self):
+    def __init__(self,bot=BOT):
+        self.bot=bot
         self.clients=set();self.active=None;self.auths=0;self.posts={};self.chunks=bytearray();self.notices=[]
-        self.error=None;self.last_ack=None
+        self.error=None;self.last_ack=None;self.reject_auth=False;self.rejected=0
     async def send(self,w,obj,opcode=1):
         b=(dumped(obj).encode() if opcode==1 else obj);n=len(b)
         assert n<=1048576
@@ -166,7 +196,11 @@ class Synthetic:
                 assert op==1
                 d=json.loads(raw);cmd=d["cmd"];rid=d["headers"]["req_id"];reply={"headers":{"req_id":rid},"errcode":0}
                 if cmd=="aibot_subscribe":
-                    assert d["body"]=={"bot_id":BOT,"secret":DUMMY}; self.auths+=1; self.active=w
+                    assert d["body"]=={"bot_id":self.bot,"secret":DUMMY}
+                    if self.reject_auth:
+                        reply["errcode"]=40001; self.rejected+=1
+                    else:
+                        self.auths+=1; self.active=w
                 elif cmd=="aibot_send_msg":self.notices.append(d["body"])
                 elif cmd=="aibot_respond_msg":
                     self.posts.setdefault(rid,[]).append(d["body"])
@@ -185,7 +219,7 @@ class Synthetic:
             self.clients.discard(w);w.close()
     async def emit(self,msg,text,req=None,group=None,sender=MEMBER,image=False,file=False):
         req=req or "req-"+msg
-        body={"aibotid":BOT,"from":{"userid":sender},"msgid":msg,"chattype":"group" if group else "single",
+        body={"aibotid":self.bot,"from":{"userid":sender},"msgid":msg,"chattype":"group" if group else "single",
               "msgtype":"text","text":{"content":text},"create_time":int(time.time())}
         if file:
             del body["text"];body.update(msgtype="file",file={"url":MEDIA+"/asset","aeskey":TEST_KEY,"filename":"not-opened.bin"})
@@ -247,7 +281,9 @@ async def exercise(root,args):
         app,profile,work,seal,base=binary_setup(root,args.fixture_bin,launcher,model,server.sockets[0].getsockname()[1],env,media)
         log=(root/"service.log").open("ab")
         async def start_host():
-            p=subprocess.Popen([launcher,"serve","--profile",profile],env=env,stdin=subprocess.DEVNULL,stdout=log,stderr=log)
+            argv=([sys.executable,HERE,"--tui",launcher,profile] if args.auto
+                  else [launcher,"serve","--profile",profile])
+            p=subprocess.Popen(argv,env={**env,"TERM":"xterm-256color"},stdin=subprocess.PIPE if args.auto else subprocess.DEVNULL,stdout=log,stderr=log)
             try:
                 for _ in range(240):
                     assert p.poll() is None,"host ended during startup"
@@ -262,13 +298,97 @@ async def exercise(root,args):
                 raise AssertionError("host unavailable")
             except BaseException:
                 p.terminate();p.wait(timeout=15);raise
-        def command(op,n):
-            v=api(base,"/api/tasks/local/bot-management/commands",{"id":"cmd-"+str(n),"name":PKG+"::wecom-bot."+op,"input":{}})
+        def command(op,n,inp=None):
+            v=api(base,"/api/tasks/local/bot-management/commands",{"id":"cmd-"+str(n),"name":PKG+"::wecom-bot."+op,"input":inp or {}})
             assert v["status"]=="succeeded",(op,v);return v["value"]
         host=await start_host();api(base,"/api/tasks",{"instance":"local","task":"bot-management"})
         before=command("status",1);assert before["configured"] and not before["running"] and ws.auths==0
         assert command("start",2)["start_requested"]
         await ws.wait(lambda:ws.active is not None,"supervised WebSocket subscribe")
+        if args.dual or args.auto:
+            peer_b=Synthetic("second.fixture.bot")
+            server_b=await asyncio.start_server(peer_b.conn,"127.0.0.1",0)
+            try:
+                run([sys.executable,HERE,"--tty",launcher,profile,"",peer_b.bot],env)
+                b_settings=next(p for p in root.rglob("settings.json") if json.loads(p.read_bytes()).get("bot_id")==peer_b.bot)
+                b_config=json.loads(b_settings.read_bytes())
+                b_config["fixture_peer"]="127.0.0.1:"+str(server_b.sockets[0].getsockname()[1])
+                write(b_settings,b_config)
+                rows=command("list",10)["bots"];assert len(rows)==2 and ws.active is not None
+                assert all(x not in dumped(rows) for x in (BOT,peer_b.bot,DUMMY,MEMBER))
+                a,b=sorted(rows,key=lambda r:not r["start_requested"])
+                assert a["start_requested"] and not b["start_requested"]
+                def targeted(op,num,row):return command("manage",num,{"operation":op,"bot_key":row["bot_key"]})
+                assert targeted("start",11,b)["start_requested"]
+                await peer_b.wait(lambda:peer_b.active is not None,"simultaneous second connection")
+                assert ws.active is not None
+                if args.auto:
+                    host.stdin.write(b"q");host.stdin.flush()
+                    assert host.wait(10)==0
+                    host=None
+                    assert ws.active is not None and peer_b.active is not None
+                await asyncio.gather(ws.emit("same-id",CALC),peer_b.emit("same-id",GROUP))
+                replies=await asyncio.gather(ws.result("same-id"),peer_b.result("same-id"))
+                assert [r["stream"]["content"] for r in replies]==["Stock: 13/3","Room task complete."]
+                assert json.loads((work/"inventory-result.json").read_bytes())=={"stock":13,"records":3}
+                await asyncio.gather(ws.emit("scope","/status"),peer_b.emit("scope","/status"))
+                scopes=await asyncio.gather(ws.result("scope"),peer_b.result("scope"))
+                task_ids=[re.search(r"原任务：([\w-]+)",r["stream"]["content"]).group(1) for r in scopes]
+                tasks=[api(base,"/a2a/rpc",{"id":i,"jsonrpc":"2.0","method":"GetTask","params":{"id":tid}})["result"] for i,tid in enumerate(task_ids)]
+                assert len({r["contextId"] for r in tasks})==2 and len(set(task_ids))==2
+                observed={row["bot_key"]:row["sessions"] for row in command("list",40)["bots"]}
+                assert observed[a["bot_key"]]==[{"name":"私聊","mode":"a2a","threadId":tasks[0]["contextId"],"runId":task_ids[0]}]
+                assert observed[b["bot_key"]]==[{"name":"私聊","mode":"a2a","threadId":tasks[1]["contextId"],"runId":task_ids[1]}]
+                assert targeted("stop",12,a)["background_disabled"]
+                await ws.wait(lambda:ws.active is None,"first bot independently stopped")
+                assert peer_b.active is not None and targeted("status",13,b)["phase"]=="online"
+                await peer_b.emit("still-live","/status")
+                assert task_ids[1] in (await peer_b.result("still-live"))["stream"]["content"]
+                calls=len(model.requests)
+                ws.reject_auth=True
+                assert targeted("start",15,a)["start_requested"]
+                await ws.wait(lambda:ws.rejected==1,"first bot rejected by its upstream")
+                # Request IDs are durable: each status read must use a fresh ID.
+                revoke_check=100
+                def current_rejection():
+                    nonlocal revoke_check
+                    revoke_check+=1
+                    value=targeted("status",revoke_check,a)
+                    return value["phase"]=="unauthorized" and not value["start_requested"]
+                await ws.wait(current_rejection,"first bot's desired state retired on real rejection")
+                assert peer_b.active is not None and targeted("status",17,b)["phase"]=="online"
+                assert not targeted("unbind",18,a)["configured"]
+                assert targeted("status",19,b)["phase"]=="online"
+                if args.auto:
+                    assert targeted("stop",14,b)["background_disabled"]
+                    await peer_b.wait(lambda:peer_b.active is None,"last bot stopped")
+                    def app_closed():
+                        try: api(base,"/api/health")
+                        except OSError: return True
+                        return False
+                    await peer_b.wait(app_closed,"automatically started App idled after the final stop",45)
+                    return {"evidence":"ordinary installed WeCode TUI and two synthetic Bot WebSockets",
+                        "host_app_sha256":sha(app),"both_online":True,"tui_exited_before_both_model_tasks":True,
+                        "first_stop_preserved_second":True,"first_auth_rejection_preserved_second":True,
+                        "first_unbind_preserved_second":True,"automatic_app_ended_after_last_stop":True,
+                        "model_http_requests":calls,"real_wecom":False}
+                host.terminate();host.wait(15);host=None
+                host=await start_host()
+                await peer_b.wait(lambda:peer_b.auths==2 and peer_b.active is not None,"desired second bot resumed on cold host")
+                assert ws.auths==1 and ws.active is None
+                await peer_b.emit("same-id",GROUP,req="cold-redelivery")
+                await peer_b.emit("cold-status","/status");assert task_ids[1] in (await peer_b.result("cold-status"))["stream"]["content"]
+                assert "cold-redelivery" not in peer_b.posts and len(model.requests)==calls
+                assert targeted("stop",14,b)["background_disabled"]
+                await peer_b.wait(lambda:peer_b.active is None,"last bot stopped")
+                return {"evidence":"installed host, two supervised synthetic Bot WebSockets and fixed HTTP model",
+                    "host_app_sha256":sha(app),"fixture_author_sha256":sha(args.fixture_bin),"same_remote_id_independent_tasks":True,
+                    "both_online":True,"local_task_contexts_distinct":True,"first_stop_preserved_second":True,"first_auth_rejection_preserved_second":True,"first_unbind_preserved_second":True,
+                    "first_subscriptions":ws.auths,"second_subscriptions":peer_b.auths,
+                    "cold_redelivery_extra_model_requests":0,"model_http_requests":calls,"real_wecom":False}
+            finally:
+                server_b.close();await server_b.wait_closed()
+                for writer in tuple(peer_b.clients):writer.close()
         if args.expect_no_png:
             await ws.emit("old-tile",TILE,group=ROOM,image=True)
             r=(await ws.result("old-tile"))["stream"]
@@ -339,7 +459,10 @@ async def exercise(root,args):
     finally:
         model.release.set()
         if host and host.poll() is None:
-            host.terminate()
+            if args.auto:
+                try: host.stdin.write(b"q");host.stdin.flush()
+                except OSError: pass
+            else: host.terminate()
             try: host.wait(12)
             except subprocess.TimeoutExpired:host.kill();host.wait(5)
         if log:log.close()
@@ -351,7 +474,10 @@ async def exercise(root,args):
 def main():
     if sys.argv[1:2]==["--tool"]:author_tool(pathlib.Path(sys.argv[2]));return
     if sys.argv[1:2]==["--tty"]:setup_tty(*sys.argv[2:]);return
+    if sys.argv[1:2]==["--tui"]:tui_fixture(*sys.argv[2:]);return
     cli=argparse.ArgumentParser(description=__doc__);cli.add_argument("--fixture-bin",type=pathlib.Path,required=True);cli.add_argument("--launcher",default="wecode");cli.add_argument("--evidence",type=pathlib.Path);mode=cli.add_mutually_exclusive_group()
+    mode.add_argument("--auto",action="store_true",help="dual bot native TUI closure and automatic App lifetime")
+    mode.add_argument("--dual",action="store_true",help="installed two-bot simultaneous lifecycle")
     mode.add_argument("--with-png",action="store_true",help="exercise scoped input through the real local HTTPS fixture")
     mode.add_argument("--expect-no-png",action="store_true",help="exercise refusal in an installed tool-scoped host predating PNG")
     a=cli.parse_args()

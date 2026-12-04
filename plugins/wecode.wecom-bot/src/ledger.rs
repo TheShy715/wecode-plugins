@@ -88,6 +88,27 @@ impl Ledger {
              CREATE TABLE IF NOT EXISTS bot_authorities (slot TEXT PRIMARY KEY, origin TEXT NOT NULL, peer TEXT);")?;
         Ok(ledger)
     }
+    /// Read only the source ledger's currently selected task in an authorized
+    /// scope. No creation, schema migration or replay on a catalogue refresh.
+    pub(crate) fn current_reference(path: &Path, scope: &str) -> Result<Option<(String, String)>> {
+        match path.symlink_metadata() {
+            Ok(m) if m.file_type().is_file() => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            _ => return Err(BridgeError::Storage),
+        }
+        let db = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY
+                | OpenFlags::SQLITE_OPEN_NO_MUTEX
+                | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )?;
+        db.busy_timeout(Duration::from_millis(100))?;
+        Ok(db.query_row(
+            "SELECT s.context,b.task FROM bot_scopes s JOIN bot_inbox b ON b.event=s.newest AND b.context=s.context AND b.scope=s.scope WHERE s.scope=?1 AND b.task IS NOT NULL",
+            [scope], |r| Ok((r.get(0)?,r.get(1)?)),
+        ).optional()?)
+    }
+
     fn conn(&self) -> Result<Connection> {
         let c = Connection::open_with_flags(
             &self.0,

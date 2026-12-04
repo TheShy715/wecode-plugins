@@ -1,4 +1,7 @@
-use crate::config::StateDir;
+use crate::{
+    config::StateDir,
+    manager::{self, Manager},
+};
 use serde_json::{Value, json};
 use std::{
     io::{self, BufRead, Read, Write},
@@ -29,7 +32,7 @@ pub fn run() -> Result<(), String> {
             let path = std::env::var_os("WECODE_PLUGIN_DATA_DIR")
                 .ok_or("managed state directory was not granted")?;
             let state = StateDir::open(Path::new(&path)).map_err(|_| "本机私有配置目录不可用。")?;
-            state.configure(None).map_err(|e| {
+            Manager::new(state).setup().map_err(|e| {
                 e.get_ref()
                     .and_then(|cause| cause.downcast_ref::<crate::setup::Message>())
                     .map(ToString::to_string)
@@ -108,7 +111,7 @@ fn run_background(state: StateDir, port: u16) -> Result<(), String> {
         let _ = input.read(&mut unexpected);
         let _ = closed.send(());
     });
-    crate::runner::serve_managed(state, port, eof).map_err(str::to_owned)
+    manager::serve(state, port, eof).map_err(str::to_owned)
 }
 
 fn compatible(provider: &Value, service: &str) -> bool {
@@ -127,59 +130,78 @@ fn invalid() -> io::Error {
 
 fn outcome(state: &StateDir, request: &Value) -> Value {
     let arguments = &request["arguments"];
-    if request["method"] == "wecom_bot_manage" {
-        return run_action(state, operation(arguments));
+    if request["method"] == "management.list" {
+        if !arguments
+            .as_object()
+            .is_some_and(|fields| fields.is_empty())
+        {
+            return invalid_action();
+        }
+        return match Manager::new(state.clone()).panel() {
+            Ok(value) => json!({"status":"succeeded","value":value}),
+            Err(_) => {
+                json!({"status":"failed","code":"state_unavailable","message":"无法读取机器人管理列表。"})
+            }
+        };
     }
-    let input = &arguments["input"];
-    let empty = input.is_null() || input.as_object().is_some_and(|v| v.is_empty());
-    let command = match arguments["command"].as_str() {
-        Some("wecom-bot.manage") => operation(input),
-        direct if empty => direct,
-        _ => None,
+    let (op, input) = if request["method"] == "wecom_bot_manage" {
+        (arguments["operation"].as_str(), arguments)
+    } else if request["method"] == "command.run" && arguments["package"] == PACKAGE {
+        let input = &arguments["input"];
+        let op = match arguments["command"].as_str() {
+            Some("wecom-bot.manage") => input["operation"].as_str(),
+            Some("wecom-bot.list") => Some("list"),
+            Some("wecom-bot.status") => Some("status"),
+            Some("wecom-bot.start") => Some("start"),
+            Some("wecom-bot.stop") => Some("stop"),
+            _ => None,
+        };
+        (op, input)
+    } else {
+        return invalid_action();
     };
-    if request["method"] != "command.run" || arguments["package"] != PACKAGE {
+    let Some(op @ ("list" | "status" | "start" | "stop" | "rename" | "unbind")) = op else {
+        return invalid_action();
+    };
+    if !input.is_null()
+        && !input.as_object().is_some_and(|fields| {
+            fields.iter().all(|(name, value)| match name.as_str() {
+                "operation" => value.as_str() == Some(op),
+                "bot_key" => {
+                    matches!(op, "status" | "start" | "stop" | "rename" | "unbind")
+                        && value.as_str().is_some_and(|s| s.len() <= 71)
+                }
+                "name" => op == "rename" && value.as_str().is_some(),
+                _ => false,
+            })
+        })
+    {
         return invalid_action();
     }
-    run_action(state, command)
-}
-
-fn operation(input: &Value) -> Option<&'static str> {
-    if input.as_object()?.len() != 1 {
-        return None;
+    let manager = Manager::new(state.clone());
+    if op == "start"
+        && input["bot_key"].is_null()
+        && manager
+            .list()
+            .ok()
+            .and_then(|v| v["bots"].as_array().map(Vec::len))
+            == Some(0)
+    {
+        return json!({"status":"failed","code":"setup_required","message":"请先在本机添加机器人。不要把 Bot Secret 发送到聊天。"});
     }
-    match input["operation"].as_str()? {
-        "status" => Some("wecom-bot.status"),
-        "start" => Some("wecom-bot.start"),
-        "stop" => Some("wecom-bot.stop"),
-        _ => None,
+    match manager.call(op, input["bot_key"].as_str(), input["name"].as_str()) {
+        Ok(Some(value)) => json!({"status":"succeeded","value":value}),
+        Ok(None) => {
+            json!({"status":"failed","code":"bot_required","message":"请明确选择机器人；用 list 查询已添加的条目。"})
+        }
+        Err(_) => {
+            json!({"status":"failed","code":"state_unavailable","message":"Private connection state could not be read or updated."})
+        }
     }
 }
 
 fn invalid_action() -> Value {
     json!({"status":"failed","code":"invalid_argument","message":"Unsupported management request. Do not enter credentials here."})
-}
-
-fn run_action(state: &StateDir, command: Option<&str>) -> Value {
-    if command == Some("wecom-bot.start") && matches!(state.configured(), Ok(false)) {
-        return json!({"status":"failed","code":"setup_required","message":"首次连接需先在本机终端运行 wecode plugins setup wecode.wecom-bot。不要把 Bot Secret 发送到聊天。"});
-    }
-    let result = match command {
-        Some("wecom-bot.status") => state.status(),
-        Some("wecom-bot.start") => state
-            .enable_background()
-            .map(|()| json!({"start_requested":true})),
-        Some("wecom-bot.stop") => state
-            .disable_background()
-            .and_then(|()| state.request_stop())
-            .map(|requested| json!({"background_disabled":true,"stop_requested":requested})),
-        _ => return invalid_action(),
-    };
-    match result {
-        Ok(value) => json!({"status":"succeeded","value":value}),
-        Err(_) => {
-            json!({"status":"failed","code":"state_unavailable","message":"Private connection state could not be read or updated."})
-        }
-    }
 }
 
 pub fn serve(state: &StateDir, mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {

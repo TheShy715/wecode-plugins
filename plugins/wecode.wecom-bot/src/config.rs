@@ -45,7 +45,7 @@ impl Drop for Settings {
 }
 
 #[derive(Clone)]
-pub struct StateDir(PathBuf);
+pub struct StateDir(PathBuf, bool);
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -137,14 +137,14 @@ impl StateDir {
             "private native storage has not been enabled on this platform",
         ));
         #[cfg(unix)]
-        Ok(Self(path.canonicalize()?))
+        Ok(Self(path.canonicalize()?, false))
     }
 
     pub fn path(&self) -> &Path {
         &self.0
     }
 
-    fn open_regular(path: &Path) -> io::Result<File> {
+    pub(crate) fn open_regular(path: &Path) -> io::Result<File> {
         let meta = fs::symlink_metadata(path)?;
         if !meta.is_file() || meta.file_type().is_symlink() {
             return Err(invalid("state file is not regular"));
@@ -159,7 +159,7 @@ impl StateDir {
         File::open(path)
     }
 
-    fn read<T: DeserializeOwned>(&self, name: &str) -> io::Result<Option<T>> {
+    pub(crate) fn read<T: DeserializeOwned>(&self, name: &str) -> io::Result<Option<T>> {
         let path = self.0.join(name);
         let file = match Self::open_regular(&path) {
             Ok(file) => file,
@@ -176,7 +176,7 @@ impl StateDir {
             .map_err(|_| invalid("malformed private state"))
     }
 
-    fn write<T: Serialize>(&self, name: &str, value: &T) -> io::Result<()> {
+    pub(crate) fn write<T: Serialize>(&self, name: &str, value: &T) -> io::Result<()> {
         let mut tmp = tempfile::NamedTempFile::new_in(&self.0)?;
         serde_json::to_writer(&mut tmp, value)
             .map_err(|_| invalid("failed to encode private state"))?;
@@ -188,21 +188,35 @@ impl StateDir {
         Ok(())
     }
 
+    pub(crate) fn legacy(&self) -> Self {
+        Self(self.0.clone(), true)
+    }
+
+    pub(crate) fn settings_name(&self) -> &str {
+        if self.1 {
+            "legacy-settings.json"
+        } else {
+            SETTINGS
+        }
+    }
+
     pub fn settings(&self) -> io::Result<Settings> {
         let settings: Settings = self
-            .read(SETTINGS)?
+            .read(self.settings_name())?
             .ok_or_else(|| invalid("configure this connection locally first"))?;
         settings.validate()?;
         Ok(settings)
     }
 
-    pub fn configure(&self, host_port: Option<u16>) -> io::Result<()> {
-        let _lock = self.acquire_runner()?;
+    pub(crate) fn configure(
+        host_port: Option<u16>,
+        can_add: impl Fn(&str) -> io::Result<()>,
+    ) -> io::Result<Settings> {
         let mode = crate::setup::select()?;
         if matches!(mode, crate::setup::Mode::Advanced) {
-            return self.configure_advanced(host_port);
+            return Self::configure_advanced(host_port, can_add);
         }
-        let (bot_id, mut secret, private_user) = crate::setup::basic(mode)?;
+        let (bot_id, mut secret, private_user) = crate::setup::basic(mode, can_add)?;
         let settings = Settings {
             version: 1,
             bot_id,
@@ -221,13 +235,15 @@ impl StateDir {
             media_origins: Vec::new(),
         };
         settings.validate()?;
-        self.write(SETTINGS, &settings)?;
-        eprintln!("已配对，仅你本人可通过机器人私聊使用 WeCode。请在插件管理中启动连接。");
-        Ok(())
+        Ok(settings)
     }
 
-    fn configure_advanced(&self, host_port: Option<u16>) -> io::Result<()> {
+    fn configure_advanced(
+        host_port: Option<u16>,
+        can_add: impl Fn(&str) -> io::Result<()>,
+    ) -> io::Result<Settings> {
         let (bot_id, mut secret) = crate::setup::manual()?;
+        can_add(&bot_id)?;
         let private_user = rpassword::prompt_password("唯一允许的企微私聊成员 userid（不回显）：")?;
         if !Settings::valid_id(&private_user) {
             return Err(crate::setup::error("成员 userid 格式无效。"));
@@ -281,12 +297,16 @@ impl StateDir {
         if answer != "approve" {
             return Err(invalid("configuration not approved"));
         }
-        self.write(SETTINGS, &settings)
+        Ok(settings)
     }
 
     pub fn enable_background(&self) -> io::Result<()> {
         // Validate only local settings; never connect or echo them from the command.
         drop(self.settings()?);
+        self.mark_background()
+    }
+
+    pub(crate) fn mark_background(&self) -> io::Result<()> {
         let mut marker = tempfile::NamedTempFile::new_in(&self.0)?;
         marker.write_all(b"enabled-v1\n")?;
         marker.as_file().sync_all()?;
@@ -311,7 +331,11 @@ impl StateDir {
     }
 
     pub fn acquire_runner(&self) -> io::Result<File> {
-        let path = self.0.join("runner.lock");
+        self.acquire_lock("runner.lock")
+    }
+
+    pub(crate) fn acquire_lock(&self, name: &str) -> io::Result<File> {
+        let path = self.0.join(name);
         let file = match Self::open_regular(&path) {
             Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -364,7 +388,7 @@ impl StateDir {
     }
 
     pub fn configured(&self) -> io::Result<bool> {
-        match Self::open_regular(&self.0.join(SETTINGS)) {
+        match Self::open_regular(&self.0.join(self.settings_name())) {
             Ok(_) => Ok(true),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
             Err(e) => Err(e),

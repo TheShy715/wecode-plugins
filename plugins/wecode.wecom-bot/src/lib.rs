@@ -2,6 +2,7 @@ pub mod bridge;
 pub mod config;
 mod ledger;
 pub mod management;
+mod manager;
 pub mod media;
 mod notifications;
 pub mod reply;

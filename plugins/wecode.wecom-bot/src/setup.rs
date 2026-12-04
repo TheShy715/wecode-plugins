@@ -72,7 +72,10 @@ pub(crate) fn manual() -> io::Result<(String, Zeroizing<String>)> {
     Ok((id, secret))
 }
 
-pub(crate) fn basic(mode: Mode) -> io::Result<(String, Zeroizing<String>, String)> {
+pub(crate) fn basic(
+    mode: Mode,
+    can_add: impl Fn(&str) -> io::Result<()>,
+) -> io::Result<(String, Zeroizing<String>, String)> {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?
@@ -87,6 +90,7 @@ pub(crate) fn basic(mode: Mode) -> io::Result<(String, Zeroizing<String>, String
             {
                 return Err(error("企微返回的机器人凭据格式无效。"));
             }
+            can_add(&id)?;
             let owner = pair(Endpoint::official(), &id, &secret).await?;
             Ok((id, secret, owner))
         })

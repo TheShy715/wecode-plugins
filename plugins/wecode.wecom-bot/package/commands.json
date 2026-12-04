@@ -21,7 +21,13 @@
     },
     {
       "name": "wecom-bot.manage",
-      "description": "用同一受管接口查看状态、启动已配置的连接或停止。",
+      "description": "列表、查看状态、启动、停止或重命名指定机器人。",
+      "service": "wecom.bot.management",
+      "api_major": 1
+    },
+    {
+      "name": "wecom-bot.list",
+      "description": "查询已添加的机器人、真实连接状态和本机标识。不会发起连接。",
       "service": "wecom.bot.management",
       "api_major": 1
     }
