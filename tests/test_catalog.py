@@ -82,6 +82,13 @@ class Catalog(unittest.TestCase):
         with self.assertRaisesRegex(check.CatalogError, "unavailable on selected host"):
             check.validate(catalog, {"ui.command-forms.v1"})
 
+    def test_legacy_pin_requires_legacy_readable_manifest_shape(self):
+        service = {"name":"model.provider."+self.entry["id"],"api_major":1}
+        for values in ([],["model-provider.catalog.v1"]):
+            with self.subTest(values=values), self.assertRaisesRegex(check.CatalogError, "omit host_requires"):
+                check.verify_requirements(self.entry, {"provides":[service],"host_requires":values})
+        check.verify_requirements(self.entry, {"provides":[service]})
+
     def test_identity_from_real_archive_bytes(self):
         with io.BytesIO() as raw:
             with zipfile.ZipFile(raw, "w") as z:

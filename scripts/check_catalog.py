@@ -112,6 +112,10 @@ def verify_requirements(plugin, manifest):
     require(isinstance(caps, list) and len(caps) <= 64, "invalid manifest host_requires")
     required = {identifier(cap) for cap in caps}
     require(len(required) == len(caps), "duplicate manifest host requirement")
+    # Legacy format 1 decoders reject the *field*, even when the requirement set would
+    # otherwise be compatible. Such a ZIP cannot truthfully advertise a legacy pin.
+    require("host_requires" not in manifest or required - {"model-provider.catalog.v1"},
+            "omit host_requires when no contract beyond the legacy baseline is essential")
     services = manifest.get("provides", [])
     require(isinstance(services, list), "invalid manifest provides")
     provider = any(isinstance(s, dict) and s.get("name") == "model.provider." + plugin["id"]
