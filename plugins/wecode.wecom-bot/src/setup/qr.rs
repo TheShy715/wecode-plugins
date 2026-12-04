@@ -133,28 +133,79 @@ fn client() -> io::Result<Client> {
         .map_err(|_| error("无法初始化企微扫码连接。"))
 }
 
-pub(super) async fn acquire() -> io::Result<(String, Zeroizing<String>)> {
-    tokio::time::timeout(
-        Duration::from_secs(300),
-        fetch(
-            &client()?,
-            &Url::parse(AUTH_ORIGIN).expect("fixed origin"),
-            Duration::from_secs(3),
-            |url| {
-                use qrcode::render::unicode::Dense1x2;
-                let qr =
-                    qrcode::QrCode::new(url.as_str()).map_err(|_| error("无法生成二维码。"))?;
-                let picture = qr.render::<Dense1x2>().build();
-                eprintln!("请在手机企业微信中扫一扫，创建或绑定机器人：");
-                for line in picture.lines() {
-                    eprintln!("\x1b[30;107m{line}\x1b[0m");
+#[cfg(any(target_os = "macos", test))]
+fn write_png(qr: &qrcode::QrCode, output: impl io::Write) -> Result<(), png::EncodingError> {
+    const QUIET: usize = 4;
+    const SCALE: usize = 8;
+    let modules = qr.width();
+    let side = (modules + 2 * QUIET) * SCALE;
+    let mut pixels = vec![255; side * side];
+    for y in 0..modules {
+        for x in 0..modules {
+            if qr[(x, y)] == qrcode::Color::Dark {
+                let start = (x + QUIET) * SCALE;
+                for row in (y + QUIET) * SCALE..(y + QUIET + 1) * SCALE {
+                    pixels[row * side + start..row * side + start + SCALE].fill(0);
                 }
-                Ok(())
-            },
-        ),
-    )
-    .await
-    .map_err(|_| error("等待扫码超时，请重新设置或选择手填。"))?
+            }
+        }
+    }
+    let mut encoder = png::Encoder::new(output, side as u32, side as u32);
+    encoder.set_color(png::ColorType::Grayscale);
+    encoder.write_header()?.write_image_data(&pixels)
+}
+
+#[cfg(target_os = "macos")]
+fn open_preview(qr: &qrcode::QrCode) -> Option<tempfile::NamedTempFile> {
+    let mut file = tempfile::Builder::new()
+        .prefix("wecode-wecom-qr-")
+        .suffix(".png")
+        .tempfile()
+        .ok()?;
+    write_png(qr, file.as_file_mut()).ok()?;
+    // Do not send the authorization URL to a browser, command line or log.
+    let opened = std::process::Command::new("/usr/bin/open")
+        .args(["-a", "Preview", "--"])
+        .arg(file.path())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success());
+    opened.then_some(file)
+}
+
+fn show_qr(url: &Url) -> io::Result<Option<tempfile::NamedTempFile>> {
+    use qrcode::render::unicode::Dense1x2;
+    let qr = qrcode::QrCode::new(url.as_str()).map_err(|_| error("无法生成二维码。"))?;
+    #[cfg(target_os = "macos")]
+    if let Some(file) = open_preview(&qr) {
+        eprintln!("二维码已在「预览」中打开，请在手机企业微信中扫一扫。");
+        return Ok(Some(file));
+    }
+    eprintln!("请在手机企业微信中扫一扫，创建或绑定机器人：");
+    for line in qr.render::<Dense1x2>().build().lines() {
+        eprintln!("\x1b[30;107m{line}\x1b[0m");
+    }
+    Ok(None)
+}
+
+pub(super) async fn acquire() -> io::Result<(String, Zeroizing<String>)> {
+    let client = client()?;
+    let origin = Url::parse(AUTH_ORIGIN).expect("fixed origin");
+    // Keep Preview's private file until scan completes; always unlink on exit.
+    let mut picture = None;
+    let result = fetch(&client, &origin, Duration::from_secs(3), |url| {
+        picture = show_qr(url)?;
+        Ok(())
+    });
+    tokio::select! {
+        result = tokio::time::timeout(Duration::from_secs(300), result) =>
+            result.map_err(|_| error("等待扫码超时，请重新设置或选择手填。"))?,
+        interrupted = tokio::signal::ctrl_c() => {
+            interrupted?;
+            Err(error("已取消扫码，未保存新配置。"))
+        }
+    }
 }
 
 #[cfg(test)]
@@ -164,6 +215,23 @@ mod tests {
         io::{AsyncReadExt, AsyncWriteExt},
         net::TcpListener,
     };
+
+    #[test]
+    fn preview_png_preserves_square_modules_and_four_module_border() {
+        let qr = qrcode::QrCode::new("https://work.weixin.qq.com/ai/qc/fixture").unwrap();
+        let mut png = Vec::new();
+        write_png(&qr, &mut png).unwrap();
+        let picture = image::load_from_memory(&png).unwrap().into_luma8();
+        let side = (qr.width() + 8) * 8;
+        assert_eq!(picture.dimensions(), (side as u32, side as u32));
+        for (x, y, pixel) in picture.enumerate_pixels() {
+            let (x, y) = (x as usize / 8, y as usize / 8);
+            let dark = (4..4 + qr.width()).contains(&x)
+                && (4..4 + qr.width()).contains(&y)
+                && qr[(x - 4, y - 4)] == qrcode::Color::Dark;
+            assert_eq!(pixel.0, [if dark { 0 } else { 255 }]);
+        }
+    }
 
     #[tokio::test]
     async fn generated_qr_polls_and_returns_credentials_without_claiming_an_owner() {

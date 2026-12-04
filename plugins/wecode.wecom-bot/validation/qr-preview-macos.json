@@ -1,0 +1,13 @@
+{
+  "pluginVersion": "0.1.4",
+  "platform": "aarch64-apple-darwin",
+  "hostBuild": "dev-5b7e535d9c244792",
+  "binarySha256": "7066cb5c8e44bb3b9548a77835594d7613ffa7b0bb892d9dab0ea3d5741d3da1",
+  "archiveSha256": "d1c35d9492d4fd421d1d405bff9aa0a6fd8b9294af884b83b17ff429a438b88f",
+  "officialQrDisplayedInPreview": true,
+  "appleVisionDetectedOneOfficialHttpsQr": true,
+  "temporaryQrMode": "0600",
+  "cancelRemovedQrAndKeptSettingsUnchanged": true,
+  "selectedInExistingManagedInstall": true,
+  "realAccountScannedOrBound": false
+}
