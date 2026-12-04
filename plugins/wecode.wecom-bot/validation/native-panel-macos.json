@@ -29,5 +29,17 @@
     "installed_candidate": "dev-f08f6a41026f4d4d",
     "official_qr_render_and_cancel": true,
     "outbound_check": "Total wire frames for both Bot peers remained unchanged during local-only continuation."
+  },
+  "integrated_lifetime_recheck": {
+    "automatic_app_ended_after_last_stop": true,
+    "host_app_sha256": "2439bb90ed6b1cfef12909ef8ff06f67b7e89747b15bc91e3ff4c981c6cd64aa",
+    "fixture_author_sha256": "3043f594afc457f81b94c0096f208bd6650cecfadde28c941d8aa5711c70d03a",
+    "both_added_in_plugins": true,
+    "both_online": true,
+    "selected_original_native_history": true,
+    "other_bot_history_absent": true,
+    "model_requests": 5,
+    "real_wecom": false,
+    "native_local_continuation_and_precise_stop": true
   }
 }

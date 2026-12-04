@@ -119,6 +119,7 @@ async def exercise(root, opts):
     env.update(HOME=str(home), TERM="xterm-256color", PYTHONDONTWRITEBYTECODE="1")
     launcher = Path(json.loads(subprocess.check_output([opts.launcher,"plugin-kit"]))["app"]).parent / "wecode"
     screen = None
+    finished = False
     try:
         app, profile, work, seal, base = binary_setup(
             root, opts.fixture_bin, launcher, model, 0, env, seed=False
@@ -194,14 +195,37 @@ async def exercise(root, opts):
             await screen.select("停止")
             await bot.wait(lambda: bot.active is None, f"{bot.bot} independently stopped")
             screen.keys("Escape")
+        # Let the standalone Escape from the last detail arrive first; otherwise
+        # the terminal can decode Esc + Ctrl+Q as one Alt-modified key.
+        await asyncio.sleep(.3)
         screen.keys("C-q")
-        return {"host_app_sha256":sha(app),"fixture_author_sha256":sha(opts.fixture_bin),
+        deadline=asyncio.get_running_loop().time()+8
+        while True:
+            try:
+                screen.mux("has-session", "-t", "fixture")
+            except subprocess.CalledProcessError:
+                break
+            assert asyncio.get_running_loop().time()<deadline, "native TUI did not close on Ctrl+Q"
+            await asyncio.sleep(.1)
+        # Keep the temporary profile/store intact until its automatically started
+        # App exits. Deleting the fixture while it still owns the profile is not
+        # a normal lifecycle and can strand the test process.
+        deadline=asyncio.get_running_loop().time()+45
+        while True:
+            try:
+                api(base, "/api/health")
+            except OSError:
+                break
+            assert asyncio.get_running_loop().time()<deadline, "automatic App did not release the fixture"
+            await asyncio.sleep(.2)
+        finished=True
+        return {"automatic_app_ended_after_last_stop": True,"host_app_sha256":sha(app),"fixture_author_sha256":sha(opts.fixture_bin),
                 "both_added_in_plugins": True, "both_online":True,
                 "selected_original_native_history":True,"other_bot_history_absent":True,
                 "model_requests":len(model.requests),"real_wecom":False,
                 "native_local_continuation_and_precise_stop":opts.native_continuation}
     finally:
-        if screen:
+        if screen and not finished:
             # Release fixture keepalive if an assertion interrupts the UI.
             try:
                 from installed import PKG
@@ -213,6 +237,7 @@ async def exercise(root, opts):
                             "name":f"{PKG}::wecom-bot.manage","input":{"operation":"stop","bot_key":row["key"]}})
             except (OSError, KeyError):
                 pass
+        if screen:
             screen.close()
         for bot, peer in zip(bots, peers):
             peer.close()
