@@ -64,11 +64,30 @@ class Catalog(unittest.TestCase):
         with self.assertRaises(check.CatalogError):
             check.validate(self.catalog)
 
+    def test_host_contracts_and_pinned_archive_agree_without_inferring_optional_ui(self):
+        p = dict(self.entry, category="command", requires=["ui.command-forms.v2"])
+        m = {"provides": [], "host_requires": list(p["requires"])}
+        check.verify_requirements(p, m)
+        check.verify_requirements(dict(p, requires=[]), {"provides":[]})  # optional presentation
+        for wrong, manifest in (
+            (dict(p, requires=[]), m), (p, {"provides":[]}),
+            (p, dict(m, host_requires=["ui.command-forms.v2"] * 2)),
+            (self.entry, {"provides":[]}), (self.entry, {"provides":[
+                {"name":"model.provider." + self.entry["id"],"api_major":True}]}),
+        ):
+            with self.subTest(wrong=wrong, manifest=manifest), self.assertRaises(check.CatalogError):
+                check.verify_requirements(wrong, manifest)
+        catalog = {"format":1,"plugins":[p]}
+        self.assertEqual(check.validate(catalog, {"ui.command-forms.v2"}), [p])
+        with self.assertRaisesRegex(check.CatalogError, "unavailable on selected host"):
+            check.validate(catalog, {"ui.command-forms.v1"})
+
     def test_identity_from_real_archive_bytes(self):
         with io.BytesIO() as raw:
             with zipfile.ZipFile(raw, "w") as z:
                 z.writestr("plugin.json", json.dumps({"id": self.entry["id"],
-                                                     "version": self.entry["version"]}))
+                                                     "version": self.entry["version"],
+                        "provides": [{"name":"model.provider." + self.entry["id"], "api_major":1}]}))
             data = raw.getvalue()
         a = dict(self.entry["assets"][0], size=len(data), sha256=hashlib.sha256(data).hexdigest())
         check.verify_download(self.entry, a, BytesOpener(data))

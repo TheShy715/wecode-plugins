@@ -22,7 +22,7 @@ plugins/<id>/
 ## 源码与发行物分离
 
 - 源码根不是默认安装包根。参照 [当前 starter](https://github.com/TheShy715/wecode/blob/c721ad54593d54708c190c3c04b1ad625c456856/docs/plugins/README.md) 及 [其打包示例](https://github.com/TheShy715/wecode/blob/c721ad54593d54708c190c3c04b1ad625c456856/examples/chat-tool-starter/pack.mjs)，将实际构建的目标平台可执行程序和必要资源复制到新的 staging 目录，再生成包根 `plugin.json`。
-- 当前清单字段为 `format`、`id`、`version`、`entry`、`provides`、`requires`（以宿主实际合同为准）；服务与贡献声明按公开合同提供。Windows 入口为实际 .exe，Unix 入口需有可执行权限。
+- 当前清单字段为 `format`、`id`、`version`、`entry`、`provides`、`requires`，新宿主还识别可选的 `host_requires`（最低宿主行为；与服务依赖分开）；服务与贡献声明按公开合同提供。Windows 入口为实际 .exe，Unix 入口需有可执行权限。
 - 生成制品放在忽略的 `dist/` 下。以包 ID、版本、平台标识发行；需要多平台制品时分别构建。同 ID/版本在同一安装库中不得用不同内容覆盖。检查实际宿主安装摘要、平台及完整文件。
 - 只打包已审核的运行文件；不打包 `src/`、测试、缓存、开发配置、密钥等非运行资源。禁止符号链接、特殊文件及路径逃逸。发行归档应提供可核对摘要，安装时由宿主重新校验。
 - 不手工修改用户的受管安装快照、实例数据库或历史回执。运行数据由宿主管理或使用公开的插件私有状态合同。
@@ -40,6 +40,7 @@ plugins/<id>/
 
 - 顶层 `format: 1`、`plugins`。条目由包 `id`、显示 `name`、简短 `description`、`category`、`aliases`、当前 `version`、`requires`、`assets` 组成。`id` 和别名共享一个小写 ASCII 命名空间；显示名用来搜索和展示，不是稳定身份。公开目录的版本为三段十进制稳定版；这不改变宿主已支持的手工包版本。目录不是“任意不同版本均可升级”，不能借同步目录给用户降级。
 - `requires` 是全部必需的宿主能力。例如 `model-provider.catalog.v1` 指[供应商目录合同 API 1](https://github.com/TheShy715/wecode/blob/ef83187e1b2170bb91b06d1511a6c14c8e0b50a1/docs/plugins/model-providers.md)。消费者用**实际支持的合同**判断，不解析 `dev-…` 为产品版本；不认识的能力不能当作已支持。Magpie 没有额外的宿主 SemVer 下限。若未来确有独立版本限制，须先定义相应兼容合同，不能添加消费者忽略的约束。
+- 新发行包如果**必须**使用更高的宿主能力，在包根 `plugin.json.host_requires` 及目录条目的 `requires` 列出相同 ID；已有的本包目录服务隐含要求 `model-provider.catalog.v1`，无需更改历史 Magpie ZIP。例：要求命名独立推理用 `model-provider.named-inference.v1`；需要分帧、命名连接选项或结构化多字段交互时分别用 `model.complete.chunked-json.v1`、`model-provider.options.v1`、`ui.command-forms.v2`。单字段为 `ui.command-forms.v1`。若缺少表单时原 JSON 命令仍能完成全部业务，表单只是可选呈现，不必设为硬依赖。未知能力不会按已支持处理。新宿主的 `wecode plugin-kit` 输出当前二进制的 `host_contracts`；作者可用 `python3 scripts/check_catalog.py --host /absolute/path/to/installed/wecode --check-release` 同时核对实际宿主与已发行 ZIP。普通不指定宿主的检查不推断消费者支持范围。
 - 每个 `assets` 条目用 `os` + `arch` 唯一标识目标（与 Rust 目标系统/架构名一致，如 `macos/aarch64`），包含确定版本的官方 ZIP `url`、正整数压缩字节数 `size` 和小写十六进制 `sha256`。没有匹配平台或必需合同，就没有可安装候选。当前没有 Intel Mac、Windows 或 Linux 的 Magpie 安装包。
 - 目录固定来源是本仓 main 的 [原始 JSON](https://raw.githubusercontent.com/TheShy715/wecode-plugins/main/catalog.json)。初始下载地址只能是本仓 `releases/download/<id>-v<version>/<文件名>.zip` 的 HTTPS URL；不使用 latest、任意域名、凭据或查询参数。实际制品下载可跟随 GitHub 返回的 HTTPS `release-assets.githubusercontent.com` 临时地址，但该地址不能写入目录。发布者验证器限制目录到 1 MiB、ZIP 到 64 MiB。下载后先校验长度及完整摘要，再核对包身份；已登记版本不得换字节。核对摘要证明归档内容一致，不是对发布者的独立数字签名。
 - 发布者先取得公开分发授权并发布真实制品。发布或更新后，运行下面两条命令核对合同、负控以及**公开下载到的字节**。检查只读，不安装、不解包到文件系统、不启动插件。之后更新清单；不根据代码版本推断已有制品。官方清单中移除条目也不卸载或停用用户已有包。
