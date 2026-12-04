@@ -133,7 +133,6 @@ fn client() -> io::Result<Client> {
         .map_err(|_| error("无法初始化企微扫码连接。"))
 }
 
-#[cfg(any(target_os = "macos", test))]
 fn write_png(qr: &qrcode::QrCode, output: impl io::Write) -> Result<(), png::EncodingError> {
     const QUIET: usize = 4;
     const SCALE: usize = 8;
@@ -155,38 +154,52 @@ fn write_png(qr: &qrcode::QrCode, output: impl io::Write) -> Result<(), png::Enc
     encoder.write_header()?.write_image_data(&pixels)
 }
 
-#[cfg(target_os = "macos")]
-fn open_preview(qr: &qrcode::QrCode) -> Option<tempfile::NamedTempFile> {
+fn private_png(qr: &qrcode::QrCode) -> Option<tempfile::NamedTempFile> {
     let mut file = tempfile::Builder::new()
         .prefix("wecode-wecom-qr-")
         .suffix(".png")
         .tempfile()
         .ok()?;
     write_png(qr, file.as_file_mut()).ok()?;
+    Some(file)
+}
+
+#[cfg(target_os = "macos")]
+fn open_preview(file: &tempfile::NamedTempFile) -> bool {
     // Do not send the authorization URL to a browser, command line or log.
-    let opened = std::process::Command::new("/usr/bin/open")
+    std::process::Command::new("/usr/bin/open")
         .args(["-a", "Preview", "--"])
         .arg(file.path())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .status()
-        .is_ok_and(|status| status.success());
-    opened.then_some(file)
+        .is_ok_and(|status| status.success())
 }
 
 fn show_qr(url: &Url) -> io::Result<Option<tempfile::NamedTempFile>> {
     use qrcode::render::unicode::Dense1x2;
     let qr = qrcode::QrCode::new(url.as_str()).map_err(|_| error("无法生成二维码。"))?;
+    let file = private_png(&qr);
     #[cfg(target_os = "macos")]
-    if let Some(file) = open_preview(&qr) {
+    let opened = io::IsTerminal::is_terminal(&io::stderr())
+        && file.as_ref().is_some_and(open_preview);
+    #[cfg(not(target_os = "macos"))]
+    let opened = false;
+    if opened {
         eprintln!("二维码已在「预览」中打开，请在手机企业微信中扫一扫。");
-        return Ok(Some(file));
+    } else {
+        eprintln!("请在手机企业微信中扫一扫，创建或绑定机器人：");
+        for line in qr.render::<Dense1x2>().build().lines() {
+            eprintln!("\x1b[30;107m{line}\x1b[0m");
+        }
     }
-    eprintln!("请在手机企业微信中扫一扫，创建或绑定机器人：");
-    for line in qr.render::<Dense1x2>().build().lines() {
-        eprintln!("\x1b[30;107m{line}\x1b[0m");
+    if let Some(file) = file.as_ref() {
+        eprintln!("二维码图片：{}", file.path().display());
+        eprintln!(
+            "远端终端可在本机另开终端，通过 scp 下载此图片；不要分享。请保持当前窗口打开，Ctrl+C 取消。"
+        );
     }
-    Ok(None)
+    Ok(file)
 }
 
 pub(super) async fn acquire() -> io::Result<(String, Zeroizing<String>)> {
@@ -198,14 +211,9 @@ pub(super) async fn acquire() -> io::Result<(String, Zeroizing<String>)> {
         picture = show_qr(url)?;
         Ok(())
     });
-    tokio::select! {
-        result = tokio::time::timeout(Duration::from_secs(300), result) =>
-            result.map_err(|_| error("等待扫码超时，请重新设置或选择手填。"))?,
-        interrupted = tokio::signal::ctrl_c() => {
-            interrupted?;
-            Err(error("已取消扫码，未保存新配置。"))
-        }
-    }
+    tokio::time::timeout(Duration::from_secs(300), result)
+        .await
+        .map_err(|_| error("等待扫码超时，请重新设置或选择手填。"))?
 }
 
 #[cfg(test)]
@@ -231,6 +239,25 @@ mod tests {
                 && qr[(x - 4, y - 4)] == qrcode::Color::Dark;
             assert_eq!(pixel.0, [if dark { 0 } else { 255 }]);
         }
+    }
+
+    #[test]
+    fn copyable_png_is_private_and_removed_when_the_wait_ends() {
+        let qr = qrcode::QrCode::new("https://work.weixin.qq.com/ai/qc/fixture").unwrap();
+        let file = private_png(&qr).unwrap();
+        let path = file.path().to_owned();
+        assert_eq!(path.extension().unwrap(), "png");
+        assert!(image::load_from_memory(&std::fs::read(&path).unwrap()).is_ok());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                file.as_file().metadata().unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+        drop(file);
+        assert!(!path.exists());
     }
 
     #[tokio::test]

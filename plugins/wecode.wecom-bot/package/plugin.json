@@ -1,7 +1,7 @@
 {
   "format": 1,
   "id": "wecode.wecom-bot",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "entry": "wecode-wecom-bot",
   "provides": [
     {

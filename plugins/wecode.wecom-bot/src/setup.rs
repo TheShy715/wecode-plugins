@@ -76,24 +76,47 @@ pub(crate) fn basic(
     mode: Mode,
     can_add: impl Fn(&str) -> io::Result<()>,
 ) -> io::Result<(String, Zeroizing<String>, String)> {
+    // The manual password prompt is synchronous. Leave its original terminal
+    // interrupt behavior intact, then handle Ctrl+C across both async phases.
+    let supplied = match mode {
+        Mode::Scan => None,
+        Mode::Manual => Some(manual()?),
+        Mode::Advanced => return Err(error("无效的基本配置模式。")),
+    };
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?
-        .block_on(async {
-            let (id, secret) = match mode {
-                Mode::Scan => qr::acquire().await?,
-                Mode::Manual => manual()?,
-                Mode::Advanced => return Err(error("无效的基本配置模式。")),
-            };
-            if (!Settings::valid_id(&id) || !crate::bridge::valid_id(&id))
-                || !Settings::valid_secret(&secret)
-            {
-                return Err(error("企微返回的机器人凭据格式无效。"));
-            }
-            can_add(&id)?;
-            let owner = pair(Endpoint::official(), &id, &secret).await?;
-            Ok((id, secret, owner))
-        })
+        .block_on(until_cancel(
+            async {
+                let (id, secret) = match supplied {
+                    Some(value) => value,
+                    None => qr::acquire().await?,
+                };
+                if (!Settings::valid_id(&id) || !crate::bridge::valid_id(&id))
+                    || !Settings::valid_secret(&secret)
+                {
+                    return Err(error("企微返回的机器人凭据格式无效。"));
+                }
+                can_add(&id)?;
+                let owner = pair(Endpoint::official(), &id, &secret).await?;
+                Ok((id, secret, owner))
+            },
+            tokio::signal::ctrl_c(),
+        ))
+}
+
+async fn until_cancel<T>(
+    operation: impl Future<Output = io::Result<T>>,
+    cancel: impl Future<Output = io::Result<()>>,
+) -> io::Result<T> {
+    tokio::select! {
+        biased;
+        interrupted = cancel => {
+            interrupted?;
+            Err(error("已取消设置，未保存新配置。"))
+        }
+        result = operation => result,
+    }
 }
 
 fn owner(frame: &Value, bot: &str, generation: u64, command: &str) -> Option<String> {
@@ -131,7 +154,7 @@ async fn pair(endpoint: Endpoint, id: &str, secret: &str) -> io::Result<String> 
         Duration::from_secs(180),
         |code| {
             eprintln!(
-                "请从你自己的企业微信账号私聊这个机器人，发送以下一次性命令。不要发到群里：\n{code}"
+                "正在等待本人配对。请用你自己的企业微信账号私聊机器人，发送下面的一次性命令；收到后会自动返回。Ctrl+C 取消。不要发送到群里或分享截图。\n{code}"
             );
         },
     )
@@ -191,6 +214,32 @@ mod tests {
     use serde_json::json;
     use tokio::net::TcpListener;
     use tokio_tungstenite::{accept_async, tungstenite::Message};
+
+    #[tokio::test]
+    async fn cancellation_drops_the_pending_setup_and_success_returns_normally() {
+        let (started, waiting) = tokio::sync::oneshot::channel();
+        let (released, dropped) = tokio::sync::oneshot::channel::<()>();
+        let setup = async {
+            let kept_alive = released;
+            started.send(()).unwrap();
+            std::future::pending::<()>().await;
+            drop(kept_alive);
+            Ok(())
+        };
+        let interrupt = async {
+            waiting.await.unwrap();
+            Ok(())
+        };
+        let err = until_cancel(setup, interrupt).await.unwrap_err();
+        assert_eq!(err.to_string(), "已取消设置，未保存新配置。");
+        assert!(dropped.await.is_err());
+        assert_eq!(
+            until_cancel(async { Ok(7) }, std::future::pending())
+                .await
+                .unwrap(),
+            7
+        );
+    }
 
     #[test]
     fn menu_accepts_fullwidth_and_reprompts_after_multiple_digits() {

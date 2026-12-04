@@ -1,0 +1,11 @@
+{
+  "pluginVersion": "0.1.5",
+  "platform": "aarch64-apple-darwin",
+  "binarySha256": "906082083c7377cf7d02e54443bf88d09f848f4070d270febbb53c7578f5e4a6",
+  "setupOpenedNoGuiWhenStderrWasNotATerminal": true,
+  "officialQrPngPathReadableBeforeTimeout": true,
+  "temporaryQrMode": "0600",
+  "ctrlCCanceledAndUnlinkedPngWithoutSavingSettings": true,
+  "pairedAccountOrDailyProfileChanged": false,
+  "actualLinuxAndSshRun": false
+}
