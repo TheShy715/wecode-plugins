@@ -315,7 +315,10 @@ async fn lost_submission_and_mismatched_identity_never_redispatch_or_guess() {
             t.fault_ctx = fault == 1;
             t.strip_scope = fault == 2
         }
-        let b = Bridge::open(&d.path().join("j"), &p.base, policy()).unwrap();
+        let b = Bridge::open(&d.path().join("j"), &p.base, policy())
+            .unwrap()
+            .with_allowed_tools(vec!["batch_count".into()])
+            .unwrap();
         let m = inbound("m", "first");
         let r = b.handle(&m).await.unwrap();
         assert_eq!(r.state, State::Unknown);
@@ -326,16 +329,29 @@ async fn lost_submission_and_mismatched_identity_never_redispatch_or_guess() {
             b.handle(&inbound("s", "/stop")).await.unwrap().state,
             State::Unknown
         );
+        let same = b.handle(&inbound("m2", "first")).await.unwrap();
+        assert_eq!(same.state, State::Busy);
+        assert!(same.text.contains("可以直接发不同的新请求"));
+        {
+            let mut t = p.log.lock().unwrap();
+            assert_eq!((t.sends.len(), t.gets, t.cancels), (1, 0, 0));
+            t.fault_ctx = false;
+            t.strip_scope = false;
+        }
         assert_eq!(
-            b.handle(&inbound("n", "/new")).await.unwrap().state,
-            State::Busy
+            b.handle(&inbound("m3", "different new request"))
+                .await
+                .unwrap()
+                .state,
+            State::Completed
         );
-        assert_eq!(
-            b.handle(&inbound("m2", "try again")).await.unwrap().state,
-            State::Busy
-        );
+        assert_eq!(b.handle(&m).await.unwrap().state, State::Unknown);
         let t = p.log.lock().unwrap();
-        assert_eq!((t.sends.len(), t.gets, t.cancels), (1, 0, 0));
+        assert_eq!(t.sends.len(), 2);
+        assert_ne!(
+            t.sends[0]["message"]["contextId"],
+            t.sends[1]["message"]["contextId"]
+        );
     }
 }
 #[tokio::test]
@@ -386,41 +402,44 @@ async fn missing_model_is_a_definite_rejection_and_does_not_block_the_context() 
 }
 
 #[tokio::test]
-async fn explicitly_opening_an_independent_chat_keeps_older_unknown_receipts() {
+async fn a_new_text_message_needs_no_recovery_command_and_new_still_resets() {
     let d = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
     let p = Peer::new().await;
     let b = Bridge::open(&d.path().join("j"), &p.base, policy()).unwrap();
     let original = inbound("unknown-first", "effect possibly committed");
     p.log.lock().unwrap().send_error = Some((-32603, "model result unknown"));
     assert_eq!(b.handle(&original).await.unwrap().state, State::Unknown);
-    assert_eq!(
-        b.handle(&inbound("not-explicit", "/new"))
-            .await
-            .unwrap()
-            .state,
-        State::Busy
-    );
-    assert_eq!(
-        b.handle(&inbound("explicit", "/new confirm"))
-            .await
-            .unwrap()
-            .state,
-        State::New
-    );
     assert_eq!(b.handle(&original).await.unwrap().state, State::Unknown);
     assert_eq!(p.log.lock().unwrap().sends.len(), 1);
     assert_eq!(
-        b.handle(&inbound("new-msg", "independent task"))
+        b.handle(&inbound("new-msg", "effect possibly committed"))
+            .await
+            .unwrap()
+            .state,
+        State::Completed
+    );
+    assert_eq!(b.handle(&original).await.unwrap().state, State::Unknown);
+    assert_eq!(
+        b.handle(&inbound("explicit", "/new")).await.unwrap().state,
+        State::New
+    );
+    assert_eq!(p.log.lock().unwrap().sends.len(), 2);
+    assert_eq!(
+        b.handle(&inbound("after-new", "another independent task"))
             .await
             .unwrap()
             .state,
         State::Completed
     );
     let t = p.log.lock().unwrap();
-    assert_eq!(t.sends.len(), 2);
+    assert_eq!(t.sends.len(), 3);
     assert_ne!(
         t.sends[0]["message"]["contextId"],
         t.sends[1]["message"]["contextId"]
+    );
+    assert_ne!(
+        t.sends[1]["message"]["contextId"],
+        t.sends[2]["message"]["contextId"]
     );
 }
 
@@ -451,11 +470,6 @@ async fn late_reference_stops_once_and_duplicate_ctrl_cannot_cancel_new_turn() {
     p.go.notify_one();
     assert_eq!(join.await.unwrap().state, State::Canceled);
     assert_eq!(b.handle(&stop).await.unwrap().state, State::Canceled);
-    assert_eq!(
-        b.handle(&inbound("bad", "continue")).await.unwrap().state,
-        State::Busy
-    );
-    b.handle(&inbound("new", "/new")).await.unwrap();
     let current = b.handle(&inbound("m2", "new task")).await.unwrap();
     assert_eq!(current.state, State::Working);
     let old = b.handle(&stop).await.unwrap();

@@ -311,7 +311,10 @@ impl Bridge {
                 )?);
             } else {
                 // Snapshot original target immediately. Never let Stop name a later task.
-                ready = Some(self.db.admit(&k, act, fence)?);
+                ready = Some(
+                    self.db
+                        .admit(&k, act, fence, self.host.allowed.is_empty())?,
+                );
             }
         }
         Ok(Prepared {
@@ -422,7 +425,10 @@ impl Bridge {
             if !still_current() {
                 return Err(BridgeError::Denied);
             }
-            match self.db.admit(&k, act, fence)? {
+            match self
+                .db
+                .admit(&k, act, fence, self.host.allowed.is_empty())?
+            {
                 Admission::Original(row) => return self.read(row, true).await,
                 Admission::New(row) => {
                     return match self
@@ -469,7 +475,7 @@ impl Bridge {
         }
     }
     async fn refuse(&self, k: &Key) -> Result<Reply, BridgeError> {
-        let row = self.db.refuse(k)?;
+        let row = self.db.refuse(k, self.host.allowed.is_empty())?;
         self.read(row, false).await
     }
     /// Read the task **bound to this incoming event**, not a caller-selected task or a newer turn.
@@ -524,14 +530,18 @@ impl Bridge {
             "idle" => Some((State::Idle, "此会话还没有任务。")),
             "busy" => Some((
                 State::Busy,
-                "未接纳新任务。请先用 /status 查看原任务；失败或停止后可用 /new 新建会话。",
+                "还不能接纳这条消息。请稍后再发，或用 /status 查看当前任务。",
+            )),
+            "blocked_unconfirmed" => Some((
+                State::Busy,
+                "为避免重复执行，未提交和上一条相同的操作。旧记录已保留；可以直接发不同的新请求。",
             )),
             "sending" | "unknown" if original.task.is_none() => Some((
                 State::Unknown,
                 if row.action == "stop" {
                     "已记录停止请求，但尚无可核实的原任务引用；未确认停止。"
                 } else {
-                    "原提交的结果暂未确认，不会重发。如需另开独立会话，请发送 /new confirm。"
+                    "原提交的结果暂未确认，不会重发。可以直接发新消息继续。"
                 },
             )),
             "model_unavailable" => Some((

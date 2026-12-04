@@ -24,6 +24,10 @@ impl Row {
     pub fn live(&self) -> bool {
         matches!(self.state.as_str(), "sending" | "working" | "unknown")
     }
+
+    fn unconfirmed_submission(&self) -> bool {
+        self.state == "unknown" && self.task.is_none()
+    }
 }
 pub(crate) enum Admission {
     Original(Row),
@@ -169,7 +173,7 @@ impl Ledger {
             .optional()?
             .unwrap_or(0))
     }
-    pub fn admit(&self, k: &Key, act: Action, fence: i64) -> Result<Admission> {
+    pub fn admit(&self, k: &Key, act: Action, fence: i64, no_tools: bool) -> Result<Admission> {
         self.tx(|t|{
             if let Some(r)=Self::checked(t,k)? {return Ok(Admission::Original(r))}
             let initial=hash("ctx",&[&k.scope,"initial"]);
@@ -180,22 +184,37 @@ impl Ledger {
             let state=match act {
                 Action::Submit=>{
                     if now!=fence {return Ok(Admission::Refused)}
-                    if let Some(c)=current {
-                        if c.live() {return Ok(Admission::Wait(c))}
-                        // A2A cannot legally continue a context after unsuccessful settlement.
-                        if c.state!="completed" {return Ok(Admission::Refused)}
+                    let mut fork=false;
+                    if let Some(c)=current.as_ref() {
+                        if matches!(c.state.as_str(), "sending" | "working") {
+                            return Ok(Admission::Wait(c.clone()));
+                        }
+                        // Never resume an uncertain or unsuccessful task. A separate
+                        // incoming event can open a new context; the old receipt stays
+                        // immutable. Guard an identical effectful request nonetheless.
+                        fork = c.state!="completed";
+                        if fork && !no_tools && (c.unconfirmed_submission() || c.task.is_some()) {
+                            let same:bool=t.query_row("SELECT digest=?2 FROM bot_inbox WHERE event=?1",
+                                params![c.event,k.digest],|r|r.get(0))?;
+                            if same {return Ok(Admission::Refused)}
+                        }
                     }
                     let n:i64=t.query_row("SELECT count(*) FROM bot_inbox WHERE state IN ('sending','working','unknown')",[],|r|r.get(0))?;
                     if n>=16 {return Ok(Admission::Refused)}
+                    if fork {
+                        context=hash("ctx",&[&k.scope,&k.event]);
+                        t.execute("UPDATE bot_scopes SET context=?1,newest=NULL WHERE scope=?2",params![context,k.scope])?;
+                    }
                     "sending"
                 }
                 Action::New | Action::NewAfterUnconfirmed=>{
-                    let leave_unknown=act==Action::NewAfterUnconfirmed
-                        && current.as_ref().is_some_and(|r|r.state=="unknown" && r.task.is_none());
-                    if current.as_ref().is_some_and(Row::live) && !leave_unknown {"busy"} else {
+                    let unknown=current.as_ref().is_some_and(Row::unconfirmed_submission);
+                    if current.as_ref().is_some_and(Row::live) && !unknown {
+                        "busy"
+                    } else {
                         context=hash("ctx",&[&k.scope,&k.event]);
                         t.execute("UPDATE bot_scopes SET context=?1,newest=NULL,fence=fence+1 WHERE scope=?2",params![context,k.scope])?;
-                        if leave_unknown {"new_after_unconfirmed"} else {"new"}
+                        if unknown {"new_after_unconfirmed"} else {"new"}
                     }
                 }
                 Action::Stop | Action::Status | Action::Export=>{
@@ -217,15 +236,34 @@ impl Ledger {
             Ok(Admission::New(Self::lookup(t,&k.event)?.ok_or(BridgeError::Storage)?))
         })
     }
-    pub fn refuse(&self, k: &Key) -> Result<Row> {
+    pub fn refuse(&self, k: &Key, no_tools: bool) -> Result<Row> {
         self.tx(|t| {
             if let Some(r) = Self::checked(t, k)? {
                 return Ok(r);
             }
+            let previous = Self::cur(t, &k.scope)?;
+            let repeated = if let Some(row) = previous.as_ref().filter(|r| {
+                !no_tools
+                    && (r.unconfirmed_submission()
+                        || (!r.live() && r.state != "completed" && r.task.is_some()))
+            }) {
+                t.query_row(
+                    "SELECT digest=?2 FROM bot_inbox WHERE event=?1",
+                    params![row.event, k.digest],
+                    |r| r.get::<_, bool>(0),
+                )?
+            } else {
+                false
+            };
+            let state = if repeated {
+                "blocked_unconfirmed"
+            } else {
+                "busy"
+            };
             t.execute(
                 "INSERT INTO bot_inbox(event,scope,digest,origin_generation,context,action,state)
-               SELECT ?1,scope,?2,?3,context,'submit','busy' FROM bot_scopes WHERE scope=?4",
-                params![k.event, k.digest, k.generation, k.scope],
+               SELECT ?1,scope,?2,?3,context,'submit',?5 FROM bot_scopes WHERE scope=?4",
+                params![k.event, k.digest, k.generation, k.scope, state],
             )?;
             Self::lookup(t, &k.event)?.ok_or(BridgeError::Storage)
         })
