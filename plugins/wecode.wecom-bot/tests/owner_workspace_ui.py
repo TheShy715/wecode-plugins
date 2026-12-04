@@ -12,6 +12,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.error import HTTPError
 
 from installed import BOT, DUMMY, MEMBER, api, binary_setup, port, write
 from native_panel import Tui, label, open_plugins
@@ -33,6 +34,8 @@ async def close_private_windows(windows, base):
     while True:
         try:
             api(base, "/api/health")
+        except HTTPError:
+            raise
         except OSError:
             return
         assert asyncio.get_running_loop().time() < deadline, "temporary App did not stop"
@@ -88,6 +91,8 @@ async def exercise(root, opts):
         old = accepted(root)
         assert len(old) == 1 and old[0][:2] == ("wecode.wecom-bot", str(a.resolve())), old
         assert Path(old[0][1]) != daemon_project.resolve()
+        ready = root / "launch-runtime" / "ready.json"
+        generation = json.loads(ready.read_bytes())["generation"]
 
         # Both foreground processes share a live host, not a copy of its selection/DB.
         second = Tui(root, launcher, profile, env, "observer.sock", cwd=b)
@@ -97,11 +102,12 @@ async def exercise(root, opts):
         await second.wait(label(BOT))
         await choose(second, b, a)
         assert accepted(root) == old
+        assert json.loads(ready.read_bytes())["generation"] == generation
         assert not (state / "background.enabled").exists()
         return dict(
             installed_package=seal, foreground_windows=2, fixture_existing_owner=True,
             registered_project="window-A", unchanged_after_other_window=True,
-            not_daemon_project=True, real_wecom_started=False,
+            same_background_generation=True, not_daemon_project=True, real_wecom_started=False,
         )
     finally:
         await close_private_windows(windows, base)

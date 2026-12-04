@@ -33,7 +33,7 @@
 
 未选择可用模型时不会接纳原消息；在 WeCode 连接并选择默认模型后，发一条新消息即可。若旧消息结果未知、失败或已停止，发一条新消息即可继续；宿主保留旧回执，不重放原消息。曾允许外部工具且操作内容相同的重复请求会被拦住，以免执行两次。`/new` 只在你想主动另开会话时使用，不是恢复步骤。
 
-普通本人私聊的文本默认进入 WeCode 普通工具会话，可用如常的模型和已获准工具，不用维护另一份工具列表。首次本机配对采用当时打开 WeCode 的工作区；已有配对可在该工作区从 `/plugins` 进入「已配对机器人」绑定，不用重新扫码。换窗口、后台重启不会更换已绑定目录。保留状态、停止、文本结果导出及原私聊的长任务完成通知。通知仅限当前连接内的文字任务，不跨重连补发。确实需要指定群、额外工具或图片来源时，才选高级手填；它只允许单个明确指定的成员，选填群也不等于给全群授权。仅批准经过核实的 HTTPS 来源和必要的宿主工具。
+普通本人私聊的文本默认进入 WeCode 普通工具会话，可用如常的模型和已获准工具，不用维护另一份工具列表。首次本机配对采用当时打开 WeCode 的工作区；已有配对可在该工作区从 `/plugins` 进入「已配对机器人」绑定，不用重新扫码。如果这个旧机器人正在运行，等它当前任务结束后，在同一面板停止并重新启动这个机器人即可采用绑定，不用退出 WeCode。换窗口、后台重启不会更换已绑定目录。保留状态、停止、文本结果导出及原私聊的长任务完成通知。通知仅限当前连接内的文字任务，不跨重连补发。确实需要指定群、额外工具或图片来源时，才选高级手填；它只允许单个明确指定的成员，选填群也不等于给全群授权。仅批准经过核实的 HTTPS 来源和必要的宿主工具。
 
 在该实例的 TUI `/commands` 或 Web 插件命令表单选「企微机器人」并启动，再查看状态。普通 WeCode 工具聊天也可以说「查看企微机器人的连接状态」或「启动已经配置好的企微机器人」；插件提供的 `wecom_bot_manage` 与面板共用查看、启动、停止操作，不接收账号或密钥。安装/启用、已安全配置、请求启动及实际在线是四件不同的事：`start_requested` 不代表订阅成功，只有 `phase=online` 才表示收到本代连接的订阅成功回执。准备关掉 TUI 后仍接收消息，应运行该测试实例的 `wecode serve --profile "$PROFILE"`（显式常驻）。使用面板的「停止」可停止该连接，停用插件可用 `wecode plugins disable wecode.wecom-bot --profile "$PROFILE"`。
 
@@ -80,3 +80,5 @@ python3 -B tests/installed.py --fixture-bin target/release/wecode-wecom-bot --la
 - 每条媒体回调的 URL、AES key 及五分钟 URL 时效见官方 [message.ts](https://github.com/WecomTeam/aibot-node-sdk/blob/80615b987ef69c6028ad764924609247c0725955/src/types/message.ts)。[crypto.ts](https://github.com/WecomTeam/aibot-node-sdk/blob/80615b987ef69c6028ad764924609247c0725955/src/crypto.ts) 指定 AES-256-CBC、IV 取解码 key 前 16 字节、按 32 字节验证 PKCS#7 填充；它不是带认证加密，下载来源与 TLS 校验不能省略。
 - [client.ts](https://github.com/WecomTeam/aibot-node-sdk/blob/80615b987ef69c6028ad764924609247c0725955/src/client.ts) 对流式回复使用同一 stream ID；内容上限 20480 **字节**。上传依次使用 init、chunk、finish；以实际发送循环的零起始分片序号为准。MD5 是上游要求的素材字段，不替代宿主包或本地原件的 SHA-256。
 - 在本目录运行 `cargo test --locked --features fixture`。测试使用合成身份、回环 WebSocket/HTTP、独立 OpenSSL 生成的非秘密向量；不连接商用服务。默认构建不提供合成服务器地址参数。安装宿主、受限工具和生命周期的证据见[专项验收目录](https://github.com/TheShy715/wecode/tree/main/experiments/plugins/plugin-first/wecom-bot)。
+
+本人私聊的[实装双终端、工作区和原会话验收](validation/ordinary-owner-macos.json)覆盖实际宿主读取、等待反馈和原会话打开，也保留了修复前重开失败的对照。

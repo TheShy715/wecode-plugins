@@ -13,7 +13,10 @@ import re
 import subprocess
 import tempfile
 import threading
+import time
 from pathlib import Path
+from urllib.error import HTTPError
+from urllib.parse import urlencode
 
 from installed import BOT, DUMMY, MEMBER, PKG, Synthetic, api, binary_setup, dumped, sha, write
 from native_panel import Tui, label, open_plugins
@@ -35,6 +38,8 @@ class FixedModel(http.server.BaseHTTPRequestHandler):
         self.server.requests.append((user, tools))
         if user == QUERY and messages[-1]["role"] != "tool":
             assert "read" in tools and "inventory_count" not in tools
+            self.server.first_model_entered.set()
+            assert self.server.reply_to_first_model.wait(timeout=12), "test failed to release the fixed model"
             message = {"role":"assistant","tool_calls":[{"id":"owner-read-1","type":"function",
                 "function":{"name":"read","arguments":dumped({"path":"owner-probe.txt"})}}]}
             finish = "tool_calls"
@@ -45,8 +50,11 @@ class FixedModel(http.server.BaseHTTPRequestHandler):
                 assert marker is not None, "not the project bound from the foreground terminal"
                 text = "Verified " + marker.group()
             else:
-                assert user == FOLLOW and any(m["role"]=="user" and m["content"]==QUERY for m in messages)
-                text = "owner-probe.txt"
+                assert user == FOLLOW
+                original, = (m["content"] for m in messages if m["role"] == "user" and m["content"] == QUERY)
+                assert any(m["role"] == "assistant" and "Verified OWNER-PROJECT-" in dumped(m.get("content"))
+                           for m in messages)
+                text = original.removeprefix("Read ")
             message = {"role":"assistant","content":text}
             finish = "stop"
         data = dumped({"id":"fixed","choices":[{"index":0,"message":message,"finish_reason":finish}]}).encode()
@@ -64,11 +72,14 @@ async def check(root, options):
     project.mkdir()
     marker = "OWNER-PROJECT-" + os.urandom(5).hex()
     (project / "owner-probe.txt").write_text(marker + "\n")
-    env = {k:v for k,v in os.environ.items() if k in {"PATH","LANG","TMPDIR"}}
+    env = {k: v for k, v in os.environ.items() if k in {"PATH", "LANG", "TMPDIR", "LC_ALL"}}
     env.update(HOME=str(home), TERM="xterm-256color", PYTHONDONTWRITEBYTECODE="1")
-    launcher = Path(json.loads(subprocess.check_output([options.launcher,"plugin-kit"]))["app"]).parent / "wecode"
+    kit = json.loads(subprocess.check_output([options.launcher, "plugin-kit"], env=env))
+    launcher = Path(kit["app"]).parent / "wecode"
     model = http.server.ThreadingHTTPServer(("127.0.0.1",0), FixedModel)
     model.requests = []
+    model.first_model_entered = threading.Event()
+    model.reply_to_first_model = threading.Event()
     threading.Thread(target=model.serve_forever, daemon=True).start()
     peer = Synthetic()
     wire = await asyncio.start_server(peer.conn, "127.0.0.1", 0)
@@ -101,9 +112,18 @@ async def check(root, options):
         assert command("start")["start_requested"]
         await peer.wait(lambda: peer.active is not None,"supervised owner subscription")
         await peer.emit("wrong", QUERY, sender="unpaired-user")
+        sent_at = time.monotonic()
         await peer.emit("first", QUERY)
+        await peer.wait(model.first_model_entered.is_set, "ordinary fixed model entered")
+        await peer.wait(lambda: peer.posts.get("req-first"), "progress while ordinary model is held", 4)
+        working_ms = round((time.monotonic() - sent_at) * 1000)
+        opened, = peer.posts["req-first"]
+        assert opened["stream"]["finish"] is False and "正在处理" in opened["stream"]["content"]
+        model.reply_to_first_model.set()
         first = await peer.result("first")
-        assert first["stream"]["content"] == "Verified "+marker
+        assert peer.posts["req-first"] == [opened, first]
+        assert first["stream"] == {"id": opened["stream"]["id"], "finish": True,
+                                   "content": "Verified " + marker}
         await peer.emit("more", FOLLOW)
         second = await peer.result("more")
         assert second["stream"]["content"] == "owner-probe.txt"
@@ -113,6 +133,17 @@ async def check(root, options):
         assert len(model.requests) == 3 and "req-wrong" not in peer.posts and "duplicate" not in peer.posts
         session, = command("status")["sessions"]
         assert session["mode"] == "tools" and session["threadId"] and session["runId"]
+        query = urlencode(dict(navigation="true", summary="false", saved_replay="true",
+                               terminal_tool_hints="true", tool_batch_links="true",
+                               expected_working_directory=str(project.resolve())))
+        try:
+            saved = api(base, f"/api/ag-ui/chats/tools/{session['threadId']}?{query}")
+        except HTTPError as exc:
+            detail = json.load(exc)["error"]
+            raise AssertionError(f"normal chat history navigation returned HTTP {exc.code}: {detail}") from exc
+        assert saved["threadId"] == session["threadId"] and saved["runId"] == session["runId"]
+        assert saved["project"]["workingDirectory"] == str(project.resolve())
+        assert saved["project"]["matchesCurrent"] is True and saved["savedToolsReplayVersion"] == 1
         await tui.select(label(BOT))
         await tui.select("私聊")
         await tui.wait("Verified "+marker)
@@ -121,10 +152,13 @@ async def check(root, options):
         await peer.wait(lambda: peer.active is None,"owner connection stopped")
         started = False
         return dict(installed_package=seal, macos_app_sha256=sha(app), ordinary_tools=True,
-                    foreground_project_read=True, original_conversation_opened_in_tui=True,
+                    foreground_project_read=True, second_request_used_original_context=True,
+                    original_project_verified_by_history=True, original_conversation_opened_in_tui=True,
                     ingress_model_requests=3, duplicate_extra_requests=0, unauthorized_replies=0,
+                    first_working_reply_ms=working_ms, working_and_final_on_same_stream=True,
                     real_wecom=False, real_model=False)
     finally:
+        model.reply_to_first_model.set()
         if started:
             try:
                 command("stop")

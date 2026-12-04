@@ -1,0 +1,91 @@
+{
+  "dateUtc": "2026-12-04",
+  "platform": "macOS 26.7.3 / Apple Silicon (registered M3pro), tmux 3.8 real TUI PTY 120×36",
+  "plugin": {
+    "source": "8d23fce018f3be98ae415ed7e55eb1533cce7d6d",
+    "version": "0.1.9",
+    "fixtureAuthorSha256": "f324c7b0a9f1ecb5a1e9ebd0d0edc4838500a935459bf59bd2eb050bedb4abbf",
+    "productionReleasePublished": false
+  },
+  "beforeFix": {
+    "hostSource": "1f221f4e8712ac8fa286aa8b395b2ab581087253",
+    "install": "dev-d121c6b180b64922",
+    "appSha256": "85db38d19c2a877eba2a3c86adee3230cb409ca32a96bb0b98637c91003f5022",
+    "tuiSha256": "af9e00dc2cb331dfb3e9f8045b8842ad8bc9a03d4892e7314850234dbd3edcd8",
+    "workspace": {
+      "installed_package": "d82108a1322a8e0dfc0b40a3d1c3fbb2c3c5c9011e2212f637045971e652ce5a",
+      "foreground_windows": 2,
+      "fixture_existing_owner": true,
+      "registered_project": "window-A",
+      "unchanged_after_other_window": true,
+      "same_background_generation": true,
+      "not_daemon_project": true,
+      "real_wecom_started": false
+    },
+    "ordinaryIngress": {
+      "transport": "synthetic WeCom WebSocket, actual installed host and managed plugin, fixed local model",
+      "authorizedCompletedInputs": 2,
+      "modelRequests": 3,
+      "actualForegroundWorkspaceRead": true,
+      "testedOriginalProbeBytes": "Only foreground owns the generated marker; daemon directory deliberately contains a different file.",
+      "duplicateExtraRequests": 0,
+      "unpairedReplies": 0,
+      "ordinarySessionReference": true,
+      "tuiOriginalChatOpened": false,
+      "navigationStatus": 400,
+      "navigationMessage": "invalid task identity"
+    },
+    "cause": "A composite internal workspace-plan key (thread/run) exceeded the 128-byte public identity cap on history and cold replay. Both original public IDs were individually valid; tool execution wrote the correct internal slot."
+  },
+  "afterFix": {
+    "hostSource": "2bf4c5a43b30aa0ccc5942f9f83fd6b231bedf44",
+    "install": "dev-3d741840be5a4e03",
+    "appSha256": "e87435bee447c3a7b6003ef1daf3a32ae3b90ddb60d5ec2b98f7bd6a59933ada",
+    "tuiSha256": "af9e00dc2cb331dfb3e9f8045b8842ad8bc9a03d4892e7314850234dbd3edcd8",
+    "sameTuiAndFixtureBytesAsBefore": true,
+    "workspace": {
+      "installed_package": "d82108a1322a8e0dfc0b40a3d1c3fbb2c3c5c9011e2212f637045971e652ce5a",
+      "foreground_windows": 2,
+      "fixture_existing_owner": true,
+      "registered_project": "window-A",
+      "unchanged_after_other_window": true,
+      "same_background_generation": true,
+      "not_daemon_project": true,
+      "real_wecom_started": false
+    },
+    "ordinaryIngress": {
+      "installed_package": "d82108a1322a8e0dfc0b40a3d1c3fbb2c3c5c9011e2212f637045971e652ce5a",
+      "macos_app_sha256": "e87435bee447c3a7b6003ef1daf3a32ae3b90ddb60d5ec2b98f7bd6a59933ada",
+      "ordinary_tools": true,
+      "foreground_project_read": true,
+      "second_request_used_original_context": true,
+      "original_project_verified_by_history": true,
+      "original_conversation_opened_in_tui": true,
+      "ingress_model_requests": 3,
+      "duplicate_extra_requests": 0,
+      "unauthorized_replies": 0,
+      "first_working_reply_ms": 219,
+      "working_and_final_on_same_stream": true,
+      "real_wecom": false,
+      "real_model": false
+    },
+    "pluginWorkspaceTests": {
+      "passed": 3,
+      "failed": 0,
+      "scope": "separate bots and owner scopes, local path/ticket absent from projections, legacy and explicit restrictions unchanged, restart and deliberate re-pair"
+    }
+  },
+  "limitations": [
+    "No live WeCom tenant, real or paid model, publication, screen pixel capture or daily settings.",
+    "The already-paired owner state is a fixture. The existing local owner opts in from the foreground product; no live QR pairing is asserted.",
+    "A pre-existing bot that was already running adopts the new binding after stopping and starting that bot, not by restarting the WeCode host or pairing again; the measured journey bound it before start.",
+    "Ordinary private channel scope is text here; explicit old restrictions are retained."
+  ],
+  "reproduction": [
+    "Install the indicated WeCode source with cargo dev-install and use the absolute path to that installed launcher.",
+    "From plugins/wecode.wecom-bot: cargo build --release --locked --features fixture",
+    "TMPDIR=/tmp python3 -B tests/owner_workspace_ui.py --launcher /absolute/installed/wecode --fixture-bin target/release/wecode-wecom-bot",
+    "TMPDIR=/tmp python3 -B tests/ordinary_owner.py --launcher /absolute/installed/wecode --fixture-bin target/release/wecode-wecom-bot",
+    "CARGO_BUILD_JOBS=1 cargo test --release --locked --lib --features fixture manager::workspace"
+  ]
+}
