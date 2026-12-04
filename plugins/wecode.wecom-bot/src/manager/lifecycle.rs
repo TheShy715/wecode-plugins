@@ -24,7 +24,7 @@ pub(crate) fn serve(
         let manager=Manager::new(state);
         let mut running=HashMap::<String,Running>::new();
         let mut workers=JoinSet::new();
-        let mut terminal=HashMap::<String,(Bot,String)>::new();
+        let mut terminal=HashMap::<String,String>::new();
         let mut tick=tokio::time::interval(Duration::from_millis(125));
         let outcome: io::Result<()> = loop {
             tokio::select! {
@@ -36,23 +36,30 @@ pub(crate) fn serve(
                     };
                     running.remove(&bot.key);
                     if !stopped {
-                        terminal.insert(bot.key.clone(), (bot, revision));
+                        terminal.insert(bot.key, revision);
                     }
                 }
                 _ = tick.tick() => {
                     let Ok(_lease) = manager.lock() else { continue; };
                     if manager.migrate().is_err() {continue;}
-                    let bots=match manager.slots(){Ok(bots)=>bots,Err(error)=>break Err(error)};
+                    let bots=match manager.slots_for(|_,_| Ok(())){Ok(bots)=>bots,Err(error)=>break Err(error)};
+                    // Revoke workers that disappeared or lost verifiable identity. Do not
+                    // disconnect independent healthy slots, or mutate the unreadable record.
+                    for (key,slot) in &running {
+                        if !bots.iter().any(|b| &b.key == key) {slot.stop.send_replace(true);}
+                    }
                     // Retire a failed connection's own start revision only.
                     // Temporary storage contention never blocks healthy workers.
-                    terminal.retain(|_,(bot,revision)| match bot.desired() {
+                    terminal.retain(|key,revision| {
+                        let Some(bot) = bots.iter().find(|b| &b.key == key) else {return false};
+                        match bot.desired() {
                         Ok(Some(wanted)) if &wanted == revision => bot.stop().is_err(),
                         Ok(_) => false,
                         Err(_) => true,
-                    });
+                    }});
                     if let Err(error)=manager.reconcile_lease(&bots) {break Err(error); }
                     for bot in bots {
-                        let Ok(wanted)=bot.desired() else {continue};
+                        let wanted=bot.desired().ok().flatten();
                         if let Some(slot)=running.get(&bot.key) {
                             if wanted.as_ref()!=Some(&slot.revision) {slot.stop.send_replace(true);}
                             continue

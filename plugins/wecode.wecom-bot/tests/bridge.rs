@@ -722,3 +722,150 @@ async fn terminal_wire_refusal_is_once_even_after_cold_replay_never_claiming_sof
     assert!(b.begin_channel_refusal(&caption, false).unwrap()); // actual image is never control
     assert_eq!(p.log.lock().unwrap().sends.len(), 1);
 }
+
+#[cfg(all(unix, feature = "fixture"))]
+#[tokio::test]
+async fn interrupted_send_after_owner_restart_does_not_wedge_or_replay() {
+    use std::os::unix::fs::PermissionsExt;
+    use wecode_wecom_bot::{config::StateDir, runner, wire::Endpoint};
+
+    let d = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+    std::fs::set_permissions(d.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let settings = d.path().join("settings.json");
+    std::fs::write(
+        &settings,
+        br#"{"version":1,"bot_id":"bot","private_user":"alice","secret":"synthetic"}"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(settings, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let root = StateDir::open(d.path()).unwrap();
+    let p = Peer::new().await;
+    let db = d.path().join("events.sqlite");
+    let open = || {
+        Bridge::open(&db, &p.base, policy())
+            .unwrap()
+            .with_allowed_tools(vec!["batch_count".into()])
+            .unwrap()
+    };
+    let first = inbound("interrupted", "one possibly effectful request");
+    let active_lock = root.acquire_runner().unwrap();
+    p.log.lock().unwrap().hold_next = true;
+    let sending = {
+        let original = first.clone();
+        let b = open();
+        tokio::spawn(async move { b.handle(&original).await })
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        while p.log.lock().unwrap().sends.is_empty() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let b = open();
+    let restart = || {
+        runner::run(
+            root.clone(),
+            Endpoint::loopback("127.0.0.1:9".parse().unwrap()).unwrap(),
+            Some(9),
+            std::future::ready(()),
+        )
+    };
+    assert!(restart().await.is_err()); // Not the owner; the active call must stay active.
+    assert_eq!(
+        b.handle(&inbound("premature-reset", "/new"))
+            .await
+            .unwrap()
+            .state,
+        State::Busy
+    );
+    sending.abort();
+    assert!(sending.await.unwrap_err().is_cancelled());
+    drop(active_lock);
+
+    restart().await.unwrap(); // Real worker startup, with a loopback-only fixture; no redispatch.
+    let old = b.handle(&first).await.unwrap();
+    assert!(old.replay && old.state == State::Unknown && old.task.is_none());
+    let same = b
+        .handle(&inbound("duplicate-action", &first.text))
+        .await
+        .unwrap();
+    assert_eq!(same.state, State::Busy);
+    let new = b
+        .handle(&inbound("independent", "a different request"))
+        .await
+        .unwrap();
+    assert_eq!(new.state, State::Completed);
+    assert!(same.text.contains("重复执行"));
+    assert_eq!(b.handle(&first).await.unwrap().state, State::Unknown);
+    let tr = p.log.lock().unwrap();
+    assert_eq!(tr.sends.len(), 2);
+    assert_ne!(
+        tr.sends[0]["message"]["contextId"],
+        tr.sends[1]["message"]["contextId"]
+    );
+}
+
+#[tokio::test]
+async fn old_unconfirmed_results_are_not_live_capacity_forever() {
+    let d = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+    let p = Peer::new().await;
+    let b = Bridge::open(&d.path().join("j"), &p.base, policy())
+        .unwrap()
+        .with_allowed_tools(vec!["batch_count".into()])
+        .unwrap();
+    for n in 0..17 {
+        p.log.lock().unwrap().lose_next = true;
+        let turn = n.to_string();
+        let r = b
+            .handle(&inbound(&turn, &format!("different operation {n}")))
+            .await
+            .unwrap();
+        assert_eq!(r.state, State::Unknown, "independent request {n}");
+    }
+    assert_eq!(
+        b.handle(&inbound("0", "different operation 0"))
+            .await
+            .unwrap()
+            .state,
+        State::Unknown
+    );
+    let reply = b
+        .handle(&inbound("another", "different operation 16"))
+        .await
+        .unwrap();
+    assert!(reply.state == State::Busy && reply.text.contains("重复执行"));
+    assert_eq!(
+        b.handle(&inbound("fresh", "next independent operation"))
+            .await
+            .unwrap()
+            .state,
+        State::Completed
+    );
+    assert_eq!(p.log.lock().unwrap().sends.len(), 18);
+}
+
+#[tokio::test]
+async fn unresolved_history_in_other_scopes_is_not_running_work_but_sixteen_active_tasks_are() {
+    let d = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+    let p = Peer::new().await;
+    let mut policy = policy();
+    policy.allowed_users = (0..34).map(|n| format!("user-{n}")).collect();
+    let b = Bridge::open(&d.path().join("j"), &p.base, policy).unwrap();
+    for n in 0..33 {
+        let mut note = inbound(&format!("request-{n}"), "independent request");
+        note.sender = format!("user-{n}");
+        {
+            let mut peer = p.log.lock().unwrap();
+            peer.lose_next = n < 16;
+            peer.working = n >= 16;
+        }
+        let expected = match n {
+            0..16 => State::Unknown,
+            16..32 => State::Working,
+            _ => State::Busy,
+        };
+        assert_eq!(b.handle(&note).await.unwrap().state, expected, "scope {n}");
+    }
+    assert_eq!(p.log.lock().unwrap().sends.len(), 32);
+}

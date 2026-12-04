@@ -80,6 +80,30 @@ async def journey(root, opts):
             raise AssertionError("connect acknowledgement never reached list")
         assert any("机器人 1" in row and "已停止" in row for row in snap.splitlines()), snap
         capture("record-list")
+        if opts.check_slot_isolation:
+            # Damage only the never-started synthetic slot, while its neighbour is actually online.
+            first, = [p for p in root.rglob("settings.json") if json.loads(p.read_bytes()).get("bot_id") == BOT]
+            saved = first.read_bytes()
+            socket, auths = peer.active, peer.auths
+            broken = b"fixture unreadable slot"
+            first.write_bytes(broken)
+            try:
+                rows = api(base, f"/api/instances/local/plugin-management/{PKG}")["rows"]
+                assert any(r["status"] == "状态暂不可用" and not r["actions"] for r in rows), rows
+                await asyncio.sleep(.4)  # let several actual supervisor ticks observe the damaged slot
+                assert peer.active is socket and peer.auths == auths, "unrelated bot reconnected"
+                await screen.select("机器人 2", key="Tab")
+                await screen.select("停止")
+                await peer.wait(lambda: peer.active is None, "healthy sibling can stop")
+                await screen.wait("启动")
+                await screen.select("启动")
+                await peer.wait(lambda: peer.active is not None and peer.auths == auths + 1, "healthy sibling can restart")
+                assert first.read_bytes() == broken
+                screen.keys("Escape")
+                await screen.wait("Tab 详情")
+                await screen.wait("在线")
+            finally:
+                first.write_bytes(saved)
         if window:
             native.geometry(window, (44, 16))
         screen.mux("resize-window", "-t", "fixture:0", "-x", "44", "-y", "16")
@@ -158,6 +182,7 @@ async def journey(root, opts):
                 "renamed":"项目助手", "cancelPreservedCredential":True, "confirmedRemovedOnlySelectedCredential":True,
                 "dimensions": [[120,36],[44,16]], "screens": states, "nativeWindowsCaptured": bool(opts.native),
                 "unreadableHistoryNegativeControl":opts.check_unreadable,
+                "damagedSlotPreservedHealthyConnectionAndIndependentRestart":opts.check_slot_isolation,
                 "theme":opts.theme or "terminal default", "actualWeComAccount":False,"modelCalls":model.posts}
     finally:
         if window:
@@ -184,6 +209,7 @@ if __name__ == "__main__":
     p.add_argument("--launcher", required=True)
     p.add_argument("--fixture-bin", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--check-slot-isolation", action="store_true", help="test damaged slot isolation with an online synthetic sibling")
     p.add_argument("--check-unreadable", action="store_true", help="inject a broken test history after normal operations")
     p.add_argument("--theme", choices=["dark","light"], help="optional existing user theme override; leave unset for normal startup")
     p.add_argument("--native", type=Path, help="optional WeCode experiments/terminal directory containing capture helpers")

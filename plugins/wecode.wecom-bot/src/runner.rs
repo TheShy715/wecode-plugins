@@ -107,6 +107,11 @@ pub async fn run(
         })
         .map_err(|_| io::Error::other("invalid task bridge configuration"))?,
     );
+    // Holding the per-bot runner lease proves no old send is still owned here.
+    // A second local handle or a mere status read must not perform this transition.
+    bridge
+        .recover_interrupted_sends()
+        .map_err(io::Error::other)?;
     let id = format!("{:032x}", fastrand::u128(..));
     state.report(&id, Phase::Connecting)?;
     let (wire, mut events) = wire::spawn(

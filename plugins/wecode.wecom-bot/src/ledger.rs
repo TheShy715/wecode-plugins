@@ -203,7 +203,11 @@ impl Ledger {
                             if same {return Ok(Admission::Refused)}
                         }
                     }
-                    let n:i64=t.query_row("SELECT count(*) FROM bot_inbox WHERE state IN ('sending','working','unknown')",[],|r|r.get(0))?;
+                    // Reserve a slot for this conversation, not for every old uncertain
+                    // receipt. A departed context is never redispatched by freeing its slot.
+                    let n:i64=t.query_row("SELECT count(*) FROM bot_scopes s WHERE s.scope!=?1
+                        AND EXISTS(SELECT 1 FROM bot_inbox e WHERE e.event=s.newest
+                            AND e.state IN ('sending','working'))",[&k.scope],|r|r.get(0))?;
                     if n>=16 {return Ok(Admission::Refused)}
                     if fork {
                         context=hash("ctx",&[&k.scope,&k.event]);
@@ -288,6 +292,17 @@ impl Ledger {
             Ok(true)
         })
     }
+    /// Called by the new exclusive runner only, before opening the connection.
+    /// An interrupted send may already have executed. Keep its identity and claim;
+    /// it is neither a running local dispatch nor authority to send it again.
+    pub fn recover_interrupted_sends(&self) -> Result<()> {
+        self.conn()?.execute(
+            "UPDATE bot_inbox SET state='unknown' WHERE action='submit' AND state='sending' AND task IS NULL",
+            [],
+        )?;
+        Ok(())
+    }
+
     pub fn lost_send(&self, key: &str, definite: bool) -> Result<()> {
         self.conn()?.execute(
             "UPDATE bot_inbox SET state=?2 WHERE event=?1 AND state='sending'",

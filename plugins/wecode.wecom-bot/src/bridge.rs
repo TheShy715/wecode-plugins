@@ -229,6 +229,10 @@ impl Bridge {
             queue: Arc::new(Semaphore::new(32)),
         })
     }
+    pub(crate) fn recover_interrupted_sends(&self) -> Result<(), BridgeError> {
+        self.db.recover_interrupted_sends()
+    }
+
     /// Owner-only, bounded subset of tools already authorized by the host. Empty means no tools.
     pub fn with_allowed_tools(mut self, v: Vec<String>) -> Result<Self, BridgeError> {
         if !unique(&v, 32)

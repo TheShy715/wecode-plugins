@@ -158,32 +158,57 @@ impl Manager {
         self.slots_for(|_, error| Err(error))
     }
 
-    // Mutating lookups still require a fully verified catalogue. The read-only
-    // panel can isolate a bad named slot, showing it without any action.
+    // Adding/rebinding or implicitly selecting a bot requires the entire catalogue.
+    // An explicit target remains independently verifiable when a sibling is unreadable.
+    fn slots_for_target(&self, target: Option<&str>) -> io::Result<Vec<Bot>> {
+        self.slots_for(|key, e| {
+            if target.is_none() || target == Some(key) {
+                Err(e)
+            } else {
+                Ok(())
+            }
+        })
+    }
+
     fn slots_for(
         &self,
         mut invalid: impl FnMut(&str, io::Error) -> io::Result<()>,
     ) -> io::Result<Vec<Bot>> {
         let mut roots = Vec::new();
-        if self.0.legacy().configured()? {
-            roots.push(Bot::from_state(self.0.legacy(), false)?);
-        } else if self.0.configured()? {
-            roots.push(Bot::from_state(self.0.clone(), true)?);
-        } else if let Some(key) = self.0.read::<String>("legacy-key.json")?
-            && valid_key(&key)
-        {
-            roots.push(Bot {
-                key,
-                state: self.0.legacy(),
-                legacy_unmigrated: false,
-            });
+        // Once migrated, the pinned key identifies the legacy record even when its
+        // settings cannot be read. Never infer an identity from another slot.
+        let legacy_key = self.0.read::<String>("legacy-key.json")?;
+        if legacy_key.as_ref().is_some_and(|key| !valid_key(key)) {
+            return Err(io::Error::other("invalid legacy catalogue identity"));
+        }
+        let legacy = || -> io::Result<Option<Bot>> {
+            if self.0.legacy().configured()? {
+                Bot::from_state(self.0.legacy(), false).map(Some)
+            } else if self.0.configured()? {
+                Bot::from_state(self.0.clone(), true).map(Some)
+            } else {
+                Ok(legacy_key.as_ref().map(|key| Bot {
+                    key: key.clone(),
+                    state: self.0.legacy(),
+                    legacy_unmigrated: false,
+                }))
+            }
+        };
+        match (legacy_key.as_deref(), legacy()) {
+            (Some(key), Ok(Some(bot))) if key != bot.key => {
+                invalid(key, io::Error::other("invalid legacy catalogue identity"))?;
+            }
+            (Some(key), Err(error)) => invalid(key, error)?,
+            (None, Err(error)) => return Err(error),
+            (_, Ok(Some(bot))) => roots.push(bot),
+            (_, Ok(None)) => {}
         }
         let dir = match StateDir::open(&self.directory()) {
             Ok(dir) => dir,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(roots),
             Err(e) => return Err(e),
         };
-        let mut seen = roots.len();
+        let mut seen = usize::from(legacy_key.is_some() || !roots.is_empty());
         for row in fs::read_dir(dir.path())? {
             let row = row?;
             let Some(name) = row.file_name().into_string().ok() else {
@@ -207,14 +232,21 @@ impl Manager {
                         legacy_unmigrated: false,
                     }
                 };
-                if bot.key != name || roots.iter().any(|r| r.key == name) {
+                if bot.key != name
+                    || legacy_key.as_deref() == Some(&name)
+                    || roots.iter().any(|r| r.key == name)
+                {
                     return Err(io::Error::other("invalid bot catalogue identity"));
                 }
                 Ok(bot)
             };
             match probe() {
                 Ok(bot) => roots.push(bot),
-                Err(e) => invalid(&name, e)?,
+                Err(e) => {
+                    // If an old slot and a named slot claim the same identity, neither is usable.
+                    roots.retain(|b| b.key != name);
+                    invalid(&name, e)?;
+                }
             }
         }
         roots.sort_by(|a, b| a.key.cmp(&b.key));
@@ -226,7 +258,7 @@ impl Manager {
     }
 
     fn migrate(&self) -> io::Result<()> {
-        if self.0.legacy().configured()? || !self.0.configured()? {
+        if !self.0.configured()? || self.0.legacy().configured()? {
             return Ok(());
         }
         let _old_exclusive = self.0.acquire_runner()?;
@@ -253,7 +285,8 @@ impl Manager {
 
     fn reconcile_lease(&self, bots: &[Bot]) -> io::Result<()> {
         for bot in bots {
-            if bot.desired()?.is_some() {
+            // A malformed local intent grants no authority to start or retain a worker.
+            if matches!(bot.desired(), Ok(Some(_))) {
                 if !self.0.background_enabled()? {
                     self.0.mark_background()?;
                 }
@@ -369,10 +402,18 @@ impl Manager {
     }
 
     pub fn list(&self) -> io::Result<Value> {
+        let unavailable =
+            |key: &str| json!({"bot_key":key,"phase":"state_unavailable","sessions":[]});
         let mut entries = Vec::new();
-        for bot in self.slots()? {
-            entries.push(bot.status()?);
+        let bots = self.slots_for(|key, _| {
+            entries.push(unavailable(key));
+            Ok(())
+        })?;
+        for bot in bots {
+            entries.push(bot.status().unwrap_or_else(|_| unavailable(&bot.key)));
         }
+        entries.sort_by(|a, b| a["bot_key"].as_str().cmp(&b["bot_key"].as_str()));
+        entries.dedup_by(|a, b| a["bot_key"] == b["bot_key"]);
         Ok(json!({"bots":entries}))
     }
 
@@ -391,6 +432,7 @@ impl Manager {
             }));
         }
         rows.sort_by(|a, b| a["key"].as_str().cmp(&b["key"].as_str()));
+        rows.dedup_by(|a, b| a["key"] == b["key"]);
         Ok(json!({"rows":rows}))
     }
 
@@ -408,7 +450,7 @@ impl Manager {
         } else {
             Some(self.lock()?)
         };
-        let mut bots = self.slots()?;
+        let mut bots = self.slots_for_target(target)?;
         let Some(key) = target
             .or_else(|| {
                 if bots.len() == 1 {
@@ -428,7 +470,7 @@ impl Manager {
         };
         if op != "status" && bots.iter().any(|bot| bot.key == key) {
             self.migrate()?;
-            bots = self.slots()?;
+            bots = self.slots_for_target(target)?;
         }
         let Some(bot) = bots.iter().find(|bot| bot.key == key) else {
             return Ok(None);
@@ -564,7 +606,71 @@ mod tests {
         let mixed = m.panel().unwrap();
         assert_eq!(mixed["rows"].as_array().unwrap().len(), 2);
         assert!(m.call("start", Some(&a.key), None).is_err());
+        assert!(m.call("start", None, None).is_err());
+        assert_eq!(
+            m.call("start", Some(&b.key), None).unwrap().unwrap()["start_requested"],
+            true
+        );
+        assert_eq!(
+            m.call("stop", Some(&b.key), None).unwrap().unwrap()["start_requested"],
+            false
+        );
+        assert!(!m.0.background_enabled().unwrap());
+        assert!(a.desired().unwrap().is_none());
         assert_eq!(fs::read(b.state.path().join("settings.json")).unwrap(), old);
+    }
+
+    #[test]
+    fn damaged_migrated_legacy_slot_uses_only_its_pinned_identity() {
+        let (_root, m) = fixture();
+        m.0.write("settings.json", &settings("legacy-user"))
+            .unwrap();
+        let healthy = m.add(settings("named-user")).unwrap();
+        let key = bridge::hash("bot", &["legacy-user"]);
+        assert_eq!(
+            m.0.read::<String>("legacy-key.json").unwrap().as_deref(),
+            Some(key.as_str())
+        );
+        let path = m.0.path().join("legacy-settings.json");
+        for bad_bytes in [
+            b"incomplete".to_vec(),
+            serde_json::to_vec(&settings("wrong-id")).unwrap(),
+        ] {
+            fs::write(&path, &bad_bytes).unwrap();
+            let rows = m.panel().unwrap()["rows"].as_array().unwrap().clone();
+            assert_eq!(rows.len(), 2);
+            assert_eq!(
+                rows.iter().find(|r| r["key"] == key).unwrap()["actions"],
+                json!([])
+            );
+            assert!(
+                rows.iter()
+                    .any(|r| r["key"] == healthy.key && r["status"] == "已停止")
+            );
+            let statuses = m.list().unwrap();
+            let bad = statuses["bots"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|b| b["bot_key"] == key)
+                .unwrap();
+            assert_eq!(bad["phase"], "state_unavailable");
+            assert!(bad.get("running").is_none());
+            assert!(m.call("start", Some(&key), None).is_err());
+            assert!(m.call("start", None, None).is_err());
+            assert!(m.add(settings("replacement")).is_err());
+            assert_eq!(
+                m.call("start", Some(&healthy.key), None).unwrap().unwrap()["start_requested"],
+                true
+            );
+            m.call("stop", Some(&healthy.key), None).unwrap();
+            assert_eq!(fs::read(&path).unwrap(), bad_bytes);
+        }
+        // Without a trustworthy catalogue key there is no safe way to isolate the slot.
+        m.0.write("legacy-key.json", &"invalid-key").unwrap();
+        assert!(m.panel().is_err());
+        assert!(m.call("start", Some(&healthy.key), None).is_err());
+        assert!(healthy.desired().unwrap().is_none());
     }
 
     #[test]

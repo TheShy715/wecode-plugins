@@ -1,0 +1,42 @@
+{
+  "hostAppSha256": "cb9644debb9a7b7983adae5440d3b4f380dff02e63852e8447079726338a17ec",
+  "hostTuiSha256": "ed01b8e9f21020256f18c9fe6eed8a7f19bca961345f65edf0ca3010b60fa7ce",
+  "fixturePluginSha256": "846b92d12ada4777d6ac3cf7f1dd102e14bb725cea3858b358c9f5bdb5ed468a",
+  "add": 2,
+  "focusKey": "Tab",
+  "renamed": "项目助手",
+  "cancelPreservedCredential": true,
+  "confirmedRemovedOnlySelectedCredential": true,
+  "dimensions": [
+    [
+      120,
+      36
+    ],
+    [
+      44,
+      16
+    ]
+  ],
+  "nativeWindowsCaptured": false,
+  "unreadableHistoryNegativeControl": true,
+  "damagedSlotPreservedHealthyConnectionAndIndependentRestart": true,
+  "theme": "terminal default",
+  "actualWeComAccount": false,
+  "modelCalls": 0,
+  "hostInstall": "dev-c30ca5db7843403d",
+  "pluginSourceBaseline": "eceeeb09daab",
+  "platform": "macOS arm64; isolated actual installed App/TUI in tmux, synthetic loopback WeCom; terminal cell inspection, not a native window capture",
+  "reproduce": "From plugins/wecode.wecom-bot: cargo test --locked --features fixture; cargo build --locked --release --features fixture; python3 -B tests/management_journey.py --launcher /path/to/installed/wecode --fixture-bin target/release/wecode-wecom-bot --out /tmp/wecom-management --check-unreadable --check-slot-isolation",
+  "faults": {
+    "afterHostReceivesSendBeforeResponseIsSaved": "The runner lock prevents competing recovery. On actual replacement the original event becomes unknown, not a new send. Same effectful text refused; independent text completes in another context. Exactly two host submit POSTs.",
+    "capacityAcrossScopes": "Sixteen distinct lost responses still allow sixteen known-working jobs; a seventeenth known-working job is refused before dispatch. 32 host submit POSTs total; original receipts do not become replayable.",
+    "damagedSlot": "While its peer bot was online, one private synthetic settings file was damaged. The peer kept the original WebSocket/one authentication until the operator stopped it; an explicit in-TUI restart added exactly one authentication. The damaged bytes were unchanged.",
+    "legacy": "Unreadable migrated legacy settings or a different bot ID quarantine only its pinned key. An invalid catalogue pin refuses the entire read/action. Neither case authorizes a different identity."
+  },
+  "checks": {
+    "cargoTestFixturePassed": 63,
+    "strictClippyAllTargetsFixture": true,
+    "releaseFixtureBuild": true
+  },
+  "scope": "No commercial credentials, real customer messages, paid models, or official package release. Synthetic unknown/working assertions exercise the actual bridge/ledger; panel controls exercise the installed host and package."
+}

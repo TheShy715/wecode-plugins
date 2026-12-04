@@ -192,16 +192,24 @@ fn outcome(state: &StateDir, request: &Value) -> Value {
     match manager.call(op, input["bot_key"].as_str(), input["name"].as_str()) {
         Ok(Some(value)) => json!({"status":"succeeded","value":value}),
         Ok(None) => {
-            json!({"status":"failed","code":"bot_required","message":"请明确选择机器人；用 list 查询已添加的条目。"})
+            json!({"status":"failed","code":"bot_required","message":"请先在机器人列表中选择要操作的机器人。"})
         }
-        Err(_) => {
-            json!({"status":"failed","code":"state_unavailable","message":"Private connection state could not be read or updated."})
+        Err(error) => {
+            // Only allow intentionally authored local messages, not raw filesystem/HTTP errors.
+            if let Some(reason) = error
+                .get_ref()
+                .and_then(|e| e.downcast_ref::<crate::setup::Message>())
+            {
+                json!({"status":"failed","code":"invalid_action","message":reason.to_string()})
+            } else {
+                json!({"status":"failed","code":"state_unavailable","message":"暂时无法读取或更新机器人状态，请刷新列表后再试。"})
+            }
         }
     }
 }
 
 fn invalid_action() -> Value {
-    json!({"status":"failed","code":"invalid_argument","message":"Unsupported management request. Do not enter credentials here."})
+    json!({"status":"failed","code":"invalid_argument","message":"这个操作或输入不受支持。请从机器人列表操作，不要在此输入密钥。"})
 }
 
 pub fn serve(state: &StateDir, mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
