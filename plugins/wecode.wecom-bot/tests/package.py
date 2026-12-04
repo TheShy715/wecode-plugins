@@ -1,0 +1,38 @@
+"""Verify a native non-fixture candidate without opening a network connection."""
+import hashlib
+import json
+import stat
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+
+package = Path(sys.argv[1]).resolve(strict=True)
+release = package.parent
+checksum, archive_name = (release / "SHA256SUMS").read_text().split()
+archive = release / archive_name
+with archive.open("rb") as source:
+    assert hashlib.file_digest(source, "sha256").hexdigest() == checksum
+manifest = json.loads((package / "plugin.json").read_bytes())
+entry = manifest["entry"]
+assert manifest["id"] == "wecode.wecom-bot"
+assert set(manifest["host_requires"]) == {"background.service.v1", "a2a.tool-scope.v1"}
+expected = {entry, "plugin.json", "commands.json", "command-forms.json", "chat-tools.json", "THIRD-PARTY-NOTICES.txt"}
+with zipfile.ZipFile(archive) as packed:
+    assert len(packed.infolist()) == len(expected)
+    assert set(packed.namelist()) == expected
+    for info in packed.infolist():
+        permissions = info.external_attr >> 16
+        assert stat.S_ISREG(permissions)
+        assert stat.S_IMODE(permissions) == (0o755 if info.filename == entry else 0o644)
+        assert packed.read(info) == (package / info.filename).read_bytes()
+assert "tokio-tungstenite" in (package / "THIRD-PARTY-NOTICES.txt").read_text()
+fixture = subprocess.run(
+    [str(package / entry), "serve-fixture", "--state", "/unused", "--peer", "127.0.0.1:1"],
+    capture_output=True,
+    text=True,
+    timeout=3,
+    check=False,
+)
+assert fixture.returncode == 1 and "wecode plugins setup" in fixture.stderr
+print(f"{archive.name}: package bytes, SHA-256, permissions and absent fixture route verified")

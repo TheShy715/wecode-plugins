@@ -1,0 +1,303 @@
+//! Only channel receipts and opaque bindings live here. Task history/results belong to WeCode.
+use crate::bridge::{Action, BridgeError, Key, State, hash};
+use rusqlite::{
+    Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior, params,
+};
+use std::{
+    fs::OpenOptions,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+type Result<T> = std::result::Result<T, BridgeError>;
+pub(crate) struct Ledger(PathBuf);
+#[derive(Clone)]
+pub(crate) struct Row {
+    pub event: String,
+    pub context: String,
+    pub task: Option<String>,
+    pub state: String,
+    pub target: Option<String>,
+    pub action: String,
+}
+impl Row {
+    pub fn live(&self) -> bool {
+        matches!(self.state.as_str(), "sending" | "working" | "unknown")
+    }
+}
+pub(crate) enum Admission {
+    Original(Row),
+    New(Row),
+    Wait(Row),
+    Refused,
+}
+const FIELDS: &str = "event,context,task,state,target,action";
+fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
+    Ok(Row {
+        event: r.get(0)?,
+        context: r.get(1)?,
+        task: r.get(2)?,
+        state: r.get(3)?,
+        target: r.get(4)?,
+        action: r.get(5)?,
+    })
+}
+impl From<rusqlite::Error> for BridgeError {
+    fn from(_: rusqlite::Error) -> Self {
+        Self::Storage
+    }
+}
+impl Ledger {
+    pub fn open(path: &Path) -> Result<Self> {
+        if !path.is_absolute() {
+            return Err(BridgeError::Invalid);
+        }
+        // Directory is created by the local, private setup; never accept a callback-supplied path.
+        let mut opts = OpenOptions::new();
+        opts.read(true).write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        match opts.open(path) {
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                if !path
+                    .symlink_metadata()
+                    .is_ok_and(|m| m.file_type().is_file())
+                {
+                    return Err(BridgeError::Storage);
+                }
+            }
+            Err(_) => return Err(BridgeError::Storage),
+        }
+        let ledger = Self(path.to_owned());
+        ledger.conn()?.execute_batch(
+            "CREATE TABLE IF NOT EXISTS bot_scopes (
+                 scope TEXT PRIMARY KEY, context TEXT NOT NULL, newest TEXT, fence INTEGER NOT NULL DEFAULT 0);
+             CREATE TABLE IF NOT EXISTS bot_inbox (
+                 event TEXT PRIMARY KEY, scope TEXT NOT NULL REFERENCES bot_scopes(scope), digest TEXT NOT NULL,
+                 origin_generation TEXT NOT NULL, context TEXT NOT NULL, action TEXT NOT NULL,
+                 target TEXT REFERENCES bot_inbox(event), task TEXT, state TEXT NOT NULL,
+                 stop INTEGER NOT NULL DEFAULT 0);
+             CREATE INDEX IF NOT EXISTS bot_inflight ON bot_inbox(state) WHERE state IN ('sending','working','unknown');
+             CREATE TABLE IF NOT EXISTS bot_delivery (
+                 event TEXT NOT NULL REFERENCES bot_inbox(event),phase TEXT NOT NULL,status TEXT NOT NULL,
+                 PRIMARY KEY(event,phase));
+             CREATE TABLE IF NOT EXISTS bot_authorities (slot TEXT PRIMARY KEY, origin TEXT NOT NULL, peer TEXT);")?;
+        Ok(ledger)
+    }
+    fn conn(&self) -> Result<Connection> {
+        let c = Connection::open_with_flags(
+            &self.0,
+            OpenFlags::SQLITE_OPEN_READ_WRITE
+                | OpenFlags::SQLITE_OPEN_NO_MUTEX
+                | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )?;
+        c.busy_timeout(Duration::from_secs(2))?;
+        c.pragma_update(None, "foreign_keys", "ON")?;
+        Ok(c)
+    }
+    fn tx<T>(&self, f: impl FnOnce(&Transaction<'_>) -> Result<T>) -> Result<T> {
+        let mut c = self.conn()?;
+        let t = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let out = f(&t)?;
+        t.commit()?;
+        Ok(out)
+    }
+    fn lookup(c: &Connection, event: &str) -> Result<Option<Row>> {
+        Ok(c.query_row(
+            &format!("SELECT {FIELDS} FROM bot_inbox WHERE event=?1"),
+            [event],
+            row,
+        )
+        .optional()?)
+    }
+    fn checked(c: &Connection, k: &Key) -> Result<Option<Row>> {
+        let binding: Option<(String, String)> = c
+            .query_row(
+                "SELECT scope,digest FROM bot_inbox WHERE event=?1",
+                [&k.event],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        match binding {
+            None => Ok(None),
+            Some((s, d)) if s == k.scope && d == k.digest => Self::lookup(c, &k.event),
+            Some(_) => Err(BridgeError::Conflict),
+        }
+    }
+    pub fn original(&self, k: &Key) -> Result<Option<Row>> {
+        Self::checked(&self.conn()?, k)
+    }
+    pub fn get(&self, key: &str) -> Result<Row> {
+        Self::lookup(&self.conn()?, key)?.ok_or(BridgeError::Storage)
+    }
+    fn cur(c: &Connection, scope: &str) -> Result<Option<Row>> {
+        Ok(c.query_row(&format!("SELECT {FIELDS} FROM bot_inbox WHERE event=(SELECT newest FROM bot_scopes WHERE scope=?1)"),[scope],row).optional()?)
+    }
+    pub fn fence(&self, scope: &str) -> Result<i64> {
+        Ok(self
+            .conn()?
+            .query_row(
+                "SELECT fence FROM bot_scopes WHERE scope=?1",
+                [scope],
+                |r| r.get(0),
+            )
+            .optional()?
+            .unwrap_or(0))
+    }
+    pub fn admit(&self, k: &Key, act: Action, fence: i64) -> Result<Admission> {
+        self.tx(|t|{
+            if let Some(r)=Self::checked(t,k)? {return Ok(Admission::Original(r))}
+            let initial=hash("ctx",&[&k.scope,"initial"]);
+            t.execute("INSERT OR IGNORE INTO bot_scopes(scope,context) VALUES(?1,?2)",params![k.scope,initial])?;
+            let (mut context,now):(String,i64)=t.query_row("SELECT context,fence FROM bot_scopes WHERE scope=?1",[&k.scope],|r|Ok((r.get(0)?,r.get(1)?)))?;
+            let current=Self::cur(t,&k.scope)?;
+            let mut target=None;
+            let state=match act {
+                Action::Submit=>{
+                    if now!=fence {return Ok(Admission::Refused)}
+                    if let Some(c)=current {
+                        if c.live() {return Ok(Admission::Wait(c))}
+                        // A2A cannot legally continue a context after unsuccessful settlement.
+                        if c.state!="completed" {return Ok(Admission::Refused)}
+                    }
+                    let n:i64=t.query_row("SELECT count(*) FROM bot_inbox WHERE state IN ('sending','working','unknown')",[],|r|r.get(0))?;
+                    if n>=16 {return Ok(Admission::Refused)}
+                    "sending"
+                }
+                Action::New=>{
+                    if current.as_ref().is_some_and(Row::live) {"busy"} else {
+                        context=hash("ctx",&[&k.scope,&k.event]);
+                        t.execute("UPDATE bot_scopes SET context=?1,newest=NULL,fence=fence+1 WHERE scope=?2",params![context,k.scope])?;
+                        "new"
+                    }
+                }
+                Action::Stop | Action::Status | Action::Export=>{
+                    if act==Action::Stop {
+                        // Also invalidates not-yet-submitted queued work from this conversation.
+                        t.execute("UPDATE bot_scopes SET fence=fence+1 WHERE scope=?1",[&k.scope])?;
+                    }
+                    if let Some(c)=current{
+                        if act==Action::Stop && c.live(){
+                            t.execute("UPDATE bot_inbox SET stop=1 WHERE event=?1 AND stop=0",[&c.event])?;
+                        }
+                        target=Some(c.event); "control"
+                    } else {"idle"}
+                }
+            };
+            t.execute("INSERT INTO bot_inbox(event,scope,digest,origin_generation,context,action,target,state)
+                       VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",params![k.event,k.scope,k.digest,k.generation,context,act.as_str(),target,state])?;
+            if act==Action::Submit {t.execute("UPDATE bot_scopes SET newest=?1 WHERE scope=?2",params![k.event,k.scope])?;}
+            Ok(Admission::New(Self::lookup(t,&k.event)?.ok_or(BridgeError::Storage)?))
+        })
+    }
+    pub fn refuse(&self, k: &Key) -> Result<Row> {
+        self.tx(|t| {
+            if let Some(r) = Self::checked(t, k)? {
+                return Ok(r);
+            }
+            t.execute(
+                "INSERT INTO bot_inbox(event,scope,digest,origin_generation,context,action,state)
+               SELECT ?1,scope,?2,?3,context,'submit','busy' FROM bot_scopes WHERE scope=?4",
+                params![k.event, k.digest, k.generation, k.scope],
+            )?;
+            Self::lookup(t, &k.event)?.ok_or(BridgeError::Storage)
+        })
+    }
+    pub fn lost_send(&self, key: &str, definite: bool) -> Result<()> {
+        self.conn()?.execute(
+            "UPDATE bot_inbox SET state=?2 WHERE event=?1 AND state='sending'",
+            params![key, if definite { "failed" } else { "unknown" }],
+        )?;
+        Ok(())
+    }
+    pub fn save_task(&self, key: &str, id: &str, state: State) -> Result<()> {
+        let v = match state {
+            State::Working => "working",
+            State::Completed => "completed",
+            State::Canceled => "canceled",
+            State::Failed => "failed",
+            _ => return Err(BridgeError::Host),
+        };
+        self.tx(|t| {
+            let r = Self::lookup(t, key)?.ok_or(BridgeError::Storage)?;
+            if r.action != "submit" || r.task.as_deref().is_some_and(|old| old != id) {
+                return Err(BridgeError::Host);
+            }
+            // A late working view may race a terminal response, never overwrite the terminal.
+            if !r.live() {
+                if r.state == v || v == "working" {
+                    return Ok(());
+                }
+                return Err(BridgeError::Host);
+            }
+            t.execute(
+                "UPDATE bot_inbox SET state=?2,task=?3 WHERE event=?1",
+                params![key, v, id],
+            )?;
+            Ok(())
+        })
+    }
+    pub fn take_stop(&self, key: &str) -> Result<bool> {
+        Ok(self.conn()?.execute("UPDATE bot_inbox SET stop=2 WHERE event=?1 AND stop=1 AND state='working' AND task IS NOT NULL",[key])?==1)
+    }
+    pub fn begin_delivery(&self, event: &str, phase: &str) -> Result<bool> {
+        Ok(self.conn()?.execute("INSERT INTO bot_delivery(event,phase,status) SELECT event,?2,'sending' FROM bot_inbox WHERE event=?1 AND NOT(action='submit' AND stop!=0 AND state='completed') ON CONFLICT(event,phase) DO NOTHING",params![event,phase])?==1)
+    }
+    pub fn begin_notification(&self, k: &Key, id: &str) -> Result<bool> {
+        Ok(self.conn()?.execute("INSERT INTO bot_delivery(event,phase,status)
+            SELECT e.event,'final','sending' FROM bot_inbox e JOIN bot_scopes s ON e.scope=s.scope AND e.context=s.context AND s.newest=e.event
+            WHERE e.event=?1 AND e.scope=?2 AND e.digest=?3 AND e.task=?4 AND e.action='submit' AND e.state='completed' AND e.stop=0
+            ON CONFLICT(event,phase) DO NOTHING",params![k.event,k.scope,k.digest,id])?==1)
+    }
+    pub fn finish_delivery(&self, event: &str, phase: &str, confirmed: bool) -> Result<()> {
+        let count = self.conn()?.execute(
+            "UPDATE bot_delivery SET status=?3 WHERE event=?1 AND phase=?2 AND status='sending'",
+            params![
+                event,
+                phase,
+                if confirmed { "confirmed" } else { "unknown" }
+            ],
+        )?;
+        if count == 1 {
+            Ok(())
+        } else {
+            Err(BridgeError::Conflict)
+        }
+    }
+    pub fn pin_peer(
+        &self,
+        slot: &str,
+        origin: &str,
+        peer: Option<&str>,
+        explicit: bool,
+    ) -> Result<()> {
+        self.tx(|t| {
+            let old: Option<(String, Option<String>)> = t
+                .query_row(
+                    "SELECT origin,peer FROM bot_authorities WHERE slot=?1",
+                    [slot],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+            match old {
+                None => {
+                    t.execute(
+                        "INSERT INTO bot_authorities(slot,origin,peer) VALUES(?1,?2,?3)",
+                        params![slot, origin, peer],
+                    )?;
+                    Ok(())
+                }
+                Some((o, p))
+                    if p.as_deref() == peer && (o == origin || (explicit && peer.is_some())) =>
+                {
+                    Ok(())
+                }
+                Some(_) => Err(BridgeError::Host),
+            }
+        })
+    }
+}

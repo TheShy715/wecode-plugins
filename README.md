@@ -7,6 +7,7 @@ WeCode 的独立插件源码与发行协作仓库。主程序与通用扩展合�
 | 插件 | 类型 | 状态 |
 | --- | --- | --- |
 | [Magpie](plugins/wecode.magpie/README.md) | 模型供应商 | [0.1.2 · macOS Apple Silicon](https://github.com/TheShy715/wecode-plugins/releases/tag/wecode.magpie-v0.1.2)；支持本机一键发现；已验证受管安装、实际模型发现及会话接续 |
+| [企业微信智能机器人](plugins/wecode.wecom-bot/README.md) | Agent 消息渠道 | 0.1.0 本地源码候选，未公开发行；真实企微验证待专用测试账号 |
 
 [官方插件清单](catalog.json)按精确版本、宿主能力和目标平台列出可下载制品。源码目录不是安装包，本仓库也不是插件市场。
 
@@ -18,7 +19,8 @@ WeCode 的独立插件源码与发行协作仓库。主程序与通用扩展合�
 wecode-plugins/
 ├── catalog.json              # 官方发行清单，指向已发布的实际资产
 ├── plugins/                  # 当前宿主合同的插件，一插件一目录
-│   └── wecode.magpie/        # 首个模型供应商插件（独立实现）
+│   ├── wecode.magpie/        # 独立模型供应商插件
+│   └── wecode.wecom-bot/     # 独立企微智能机器人插件（本地候选）
 ├── docs/
 │   └── authoring.md          # 目录、构建、发行与验收约定
 ├── CONTRIBUTING.md

@@ -1,0 +1,526 @@
+//! Authorized WeCom event -> ordinary, durable local A2A task. No model/agent implementation here.
+mod admission;
+mod host;
+use crate::ledger::{Admission, Ledger, Row};
+pub use admission::Prepared;
+use host::{Fault, Host, Task};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{HashMap, HashSet},
+    fmt,
+    path::Path,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tokio::sync::Semaphore;
+
+#[derive(Clone, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Policy {
+    pub instance: String,
+    pub bot: String,
+    #[serde(default)]
+    pub allowed_users: Vec<String>,
+    #[serde(default)]
+    pub groups: Vec<GroupGrant>,
+}
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct GroupGrant {
+    pub chat_id: String,
+    pub senders: Vec<String>,
+    #[serde(default)]
+    pub shared: bool,
+}
+/// Sender, conversation kind, bot and msgid must come from the authenticated callback, not message text.
+#[derive(Clone)]
+pub struct Inbound {
+    pub bot: String,
+    pub sender: String,
+    pub group: Option<String>,
+    pub msgid: String,
+    pub generation: String,
+    pub text: String,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum State {
+    Working,
+    Completed,
+    Canceled,
+    Failed,
+    Unknown,
+    Idle,
+    New,
+    Busy,
+}
+#[derive(Clone, Serialize)]
+pub struct Reply {
+    pub event: String,
+    pub task: Option<String>,
+    pub state: State,
+    pub text: String,
+    pub replay: bool,
+    #[serde(skip)]
+    kind: Action,
+    #[serde(skip)]
+    exportable: bool,
+}
+impl fmt::Debug for Reply {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Reply")
+            .field("state", &self.state)
+            .field("replay", &self.replay)
+            .finish_non_exhaustive()
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BridgeError {
+    Denied,
+    Invalid,
+    Conflict,
+    Storage,
+    Host,
+    UnsupportedHost,
+    QueueFull,
+}
+impl fmt::Display for BridgeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Denied => "未授权此机器人、会话或发送人。",
+            Self::Invalid => "无效的标识、正文或本机配置。",
+            Self::Conflict => "消息身份与原来的会话或内容不一致。",
+            Self::Storage => "本机原始回执不可用。",
+            Self::Host => "无法核实原宿主的任务状态。",
+            Self::UnsupportedHost => "当前宿主不支持限制渠道任务的工具权限，未提交任务。",
+            Self::QueueFull => "队列已满，未接受新的任务。",
+        })
+    }
+}
+impl std::error::Error for BridgeError {}
+pub(crate) fn valid_id(v: &str) -> bool {
+    !v.is_empty() && v.len() <= 128 && !v.chars().any(|c| c.is_control() || c.is_whitespace())
+}
+fn unique(v: &[String], max: usize) -> bool {
+    v.len() <= max && {
+        let mut x = HashSet::new();
+        v.iter().all(|s| valid_id(s) && x.insert(s))
+    }
+}
+pub(crate) fn hash(domain: &str, parts: &[&str]) -> String {
+    let mut h = Sha256::new();
+    for s in std::iter::once(domain).chain(parts.iter().copied()) {
+        h.update((s.len() as u64).to_be_bytes());
+        h.update(s.as_bytes());
+    }
+    format!("wb-{domain}-{:x}", h.finalize())
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Action {
+    Submit,
+    Status,
+    Export,
+    Stop,
+    New,
+}
+impl Action {
+    fn parse(s: &str) -> Self {
+        match s.trim() {
+            "/status" => Self::Status,
+            "/file" => Self::Export,
+            "/stop" => Self::Stop,
+            "/new" => Self::New,
+            _ => Self::Submit,
+        }
+    }
+    fn stored(s: &str) -> Result<Self, BridgeError> {
+        match s {
+            "submit" => Ok(Self::Submit),
+            "status" => Ok(Self::Status),
+            "file" => Ok(Self::Export),
+            "stop" => Ok(Self::Stop),
+            "new" => Ok(Self::New),
+            _ => Err(BridgeError::Storage),
+        }
+    }
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Submit => "submit",
+            Self::Status => "status",
+            Self::Export => "file",
+            Self::Stop => "stop",
+            Self::New => "new",
+        }
+    }
+}
+pub(crate) struct Key {
+    pub scope: String,
+    pub event: String,
+    pub digest: String,
+    pub generation: String,
+}
+pub struct Bridge {
+    db: Ledger,
+    host: Host,
+    policy: Policy,
+    // Mutex entries are bounded by the owner's finite direct and group grants. No remote-created scope.
+    scopes: Mutex<admission::Queues>,
+    queue: Arc<Semaphore>,
+}
+impl Bridge {
+    pub fn open(db: &Path, base: &str, policy: Policy) -> Result<Self, BridgeError> {
+        if !valid_id(&policy.instance)
+            || !valid_id(&policy.bot)
+            || !unique(&policy.allowed_users, 256)
+            || policy.groups.len() > 128
+        {
+            return Err(BridgeError::Invalid);
+        }
+        let mut seen = HashSet::new();
+        for g in &policy.groups {
+            if !valid_id(&g.chat_id)
+                || !seen.insert(&g.chat_id)
+                || g.senders.is_empty()
+                || !unique(&g.senders, 128)
+            {
+                return Err(BridgeError::Invalid);
+            }
+        }
+        Ok(Self {
+            host: Host::new(base, hash("slot", &[&policy.instance, &policy.bot]))?,
+            db: Ledger::open(db)?,
+            policy,
+            scopes: Mutex::new(HashMap::new()),
+            queue: Arc::new(Semaphore::new(32)),
+        })
+    }
+    /// Owner-only, bounded subset of tools already authorized by the host. Empty means no tools.
+    pub fn with_allowed_tools(mut self, v: Vec<String>) -> Result<Self, BridgeError> {
+        if !unique(&v, 32)
+            || !v.iter().all(|s| {
+                s.len() <= 64
+                    && s.bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
+            })
+        {
+            return Err(BridgeError::Invalid);
+        }
+        self.host.allowed = v;
+        Ok(self)
+    }
+    pub fn with_peer_id(mut self, id: String) -> Result<Self, BridgeError> {
+        if !valid_id(&id) {
+            return Err(BridgeError::Invalid);
+        }
+        self.host.peer = Some(id);
+        Ok(self)
+    }
+    fn key(&self, v: &Inbound) -> Result<Key, BridgeError> {
+        if v.bot != self.policy.bot {
+            return Err(BridgeError::Denied);
+        }
+        if !valid_id(&v.sender)
+            || !valid_id(&v.msgid)
+            || !valid_id(&v.generation)
+            || v.text.trim().is_empty()
+            || v.text.len() > 16 * 1024
+        {
+            return Err(BridgeError::Invalid);
+        }
+        let (mode, room, owner) = if let Some(g) = v.group.as_deref() {
+            if !valid_id(g) {
+                return Err(BridgeError::Invalid);
+            }
+            let grant = self
+                .policy
+                .groups
+                .iter()
+                .find(|p| p.chat_id == g && p.senders.contains(&v.sender))
+                .ok_or(BridgeError::Denied)?;
+            if grant.shared {
+                ("group-shared", g, "")
+            } else {
+                ("group-member", g, v.sender.as_str())
+            }
+        } else if self.policy.allowed_users.contains(&v.sender) {
+            ("direct", "", v.sender.as_str())
+        } else {
+            return Err(BridgeError::Denied);
+        };
+        let scope = hash("scope", &[&self.policy.instance, &v.bot, mode, room, owner]);
+        // Same event ID cannot be repurposed across scopes/senders or on reconnect. Never hash req_id or socket epoch into event.
+        let event = hash("event", &[&self.policy.instance, &v.bot, &v.msgid]);
+        let digest = hash("body", &[&scope, &v.sender, &v.text]);
+        Ok(Key {
+            scope,
+            event,
+            digest,
+            generation: hash("gen", &[&v.generation]),
+        })
+    }
+    /// Call synchronously at trusted dequeue. Control intents and queued-turn order cannot
+    /// be reversed by worker scheduling. Drop a ticket to withdraw only that queued turn.
+    pub fn prepare(&self, v: &Inbound) -> Result<Prepared, BridgeError> {
+        let k = self.key(v)?;
+        let act = Action::parse(&v.text);
+        let fence = self.db.fence(&k.scope)?;
+        let mut ready = self.db.original(&k)?.map(Admission::Original);
+        let mut turn = None;
+        let mut capacity = None;
+        if ready.is_none() {
+            if act == Action::Submit {
+                capacity = Some(
+                    self.queue
+                        .clone()
+                        .try_acquire_owned()
+                        .map_err(|_| BridgeError::QueueFull)?,
+                );
+                let mut scopes = self.scopes.lock().map_err(|_| BridgeError::Storage)?;
+                turn = Some(admission::Turn::reserve(
+                    scopes.entry(k.scope.clone()).or_default(),
+                )?);
+            } else {
+                // Snapshot original target immediately. Never let Stop name a later task.
+                ready = Some(self.db.admit(&k, act, fence)?);
+            }
+        }
+        Ok(Prepared {
+            key: k,
+            fence,
+            ready,
+            turn,
+            _capacity: capacity,
+        })
+    }
+    pub async fn handle(&self, v: &Inbound) -> Result<Reply, BridgeError> {
+        self.handle_prepared(v, self.prepare(v)?).await
+    }
+    pub async fn handle_prepared(
+        &self,
+        v: &Inbound,
+        ticket: Prepared,
+    ) -> Result<Reply, BridgeError> {
+        self.handle_prepared_live(v, ticket, || true).await
+    }
+    /// Admission time is after the ordered turn, local card and any preceding task read.
+    /// A disconnected socket is never a new authority. Already recorded Stop remains valid.
+    pub async fn handle_prepared_live(
+        &self,
+        v: &Inbound,
+        mut ticket: Prepared,
+        still_current: impl Fn() -> bool,
+    ) -> Result<Reply, BridgeError> {
+        let k = self.key(v)?;
+        let act = Action::parse(&v.text);
+        if k.scope != ticket.key.scope
+            || k.event != ticket.key.event
+            || k.digest != ticket.key.digest
+            || k.generation != ticket.key.generation
+        {
+            return Err(BridgeError::Conflict);
+        }
+        let fence = ticket.fence;
+        if let Some(ready) = ticket.ready.take() {
+            return match ready {
+                Admission::Original(r) => self.read(r, true).await,
+                Admission::New(r) => {
+                    if act == Action::Stop
+                        && let Some(e) = r.target.as_deref()
+                    {
+                        self.cancel_once(&self.db.get(e)?).await?;
+                    }
+                    self.read(r, false).await
+                }
+                _ => Err(BridgeError::Storage),
+            };
+        }
+        ticket
+            .turn
+            .as_ref()
+            .ok_or(BridgeError::Storage)?
+            .wait()
+            .await;
+        if !still_current() {
+            return Err(BridgeError::Denied);
+        }
+        // Fail closed on pre-scope hosts before recording a Send that never left this process.
+        // Check for a concurrent duplicate before any writes that might affect another task.
+        if let Some(row) = self.db.original(&k)? {
+            return self.read(row, true).await;
+        }
+        let api = self.host.interface(&self.db, true).await?;
+        let until = tokio::time::Instant::now() + Duration::from_secs(8);
+        loop {
+            if !still_current() {
+                return Err(BridgeError::Denied);
+            }
+            match self.db.admit(&k, act, fence)? {
+                Admission::Original(row) => return self.read(row, true).await,
+                Admission::New(row) => {
+                    return match self
+                        .host
+                        .send(&api, &row.event, &row.context, &v.text)
+                        .await
+                    {
+                        Ok(t) => {
+                            self.db.save_task(&row.event, &t.id, t.state)?;
+                            if self.cancel_once(&self.db.get(&row.event)?).await? {
+                                return self.read(self.db.get(&row.event)?, false).await;
+                            }
+                            let latest = self.db.get(&row.event)?;
+                            if t.state == State::Working && !latest.live() {
+                                return self.read(latest, false).await;
+                            }
+                            Ok(Self::reply(&row, &latest, false, t.state, t.text))
+                        }
+                        Err(err) => {
+                            self.db
+                                .lost_send(&row.event, matches!(err, Fault::Rejected))?;
+                            self.read(self.db.get(&row.event)?, false).await
+                        }
+                    };
+                }
+                Admission::Wait(prev) => {
+                    if prev.task.is_some()
+                        && let Some(r) = self.refresh(&prev).await?
+                        && r.state != State::Working
+                    {
+                        continue;
+                    }
+                    if prev.task.is_none() || tokio::time::Instant::now() >= until {
+                        return self.refuse(&k).await;
+                    }
+                    tokio::time::sleep(Duration::from_millis(300)).await;
+                }
+                Admission::Refused => return self.refuse(&k).await,
+            }
+        }
+    }
+    async fn refuse(&self, k: &Key) -> Result<Reply, BridgeError> {
+        let row = self.db.refuse(k)?;
+        self.read(row, false).await
+    }
+    /// Read the task **bound to this incoming event**, not a caller-selected task or a newer turn.
+    pub async fn observe(&self, v: &Inbound) -> Result<Reply, BridgeError> {
+        let k = self.key(v)?;
+        let row = self.db.original(&k)?.ok_or(BridgeError::Denied)?;
+        self.read(row, true).await
+    }
+    async fn refresh(&self, r: &Row) -> Result<Option<Task>, BridgeError> {
+        let Some(id) = r.task.as_deref() else {
+            return Ok(None);
+        };
+        let Ok(t) = self.host.inspect(&self.db, id, &r.context, false).await else {
+            return Ok(None);
+        };
+        self.db.save_task(&r.event, id, t.state)?;
+        // A stale working response must not override a concurrent settled/canceled receipt even on screen.
+        if t.state == State::Working && !self.db.get(&r.event)?.live() {
+            return Ok(None);
+        }
+        Ok(Some(t))
+    }
+    async fn cancel_once(&self, r: &Row) -> Result<bool, BridgeError> {
+        let Some(id) = r.task.as_deref() else {
+            return Ok(false);
+        };
+        if !self.db.take_stop(&r.event)? {
+            return Ok(false);
+        }
+        // Intent is durable before the call. Lost CancelTask response is not retried; next operation is GetTask.
+        if let Ok(t) = self.host.inspect(&self.db, id, &r.context, true).await {
+            self.db.save_task(&r.event, id, t.state)?
+        }
+        Ok(true)
+    }
+    async fn read(&self, row: Row, replay: bool) -> Result<Reply, BridgeError> {
+        let original = match row.target.as_deref() {
+            Some(e) => self.db.get(e)?,
+            None => row.clone(),
+        };
+        let canned = match original.state.as_str() {
+            "new" => Some((State::New, "已开始新会话。")),
+            "idle" => Some((State::Idle, "此会话还没有任务。")),
+            "busy" => Some((
+                State::Busy,
+                "未接纳新任务。请先用 /status 查看原任务；失败或停止后可用 /new 新建会话。",
+            )),
+            "sending" | "unknown" if original.task.is_none() => Some((
+                State::Unknown,
+                if row.action == "stop" {
+                    "已记录停止请求，但尚无可核实的原任务引用；未确认停止。"
+                } else {
+                    "原提交的结果暂未确认；不会重复提交。"
+                },
+            )),
+            "failed" if original.task.is_none() => Some((State::Failed, "宿主拒绝了本次提交。")),
+            _ => None,
+        };
+        if let Some((s, t)) = canned {
+            return Ok(Self::reply(&row, &original, replay, s, t.into()));
+        }
+        if let Some(t) = self.refresh(&original).await? {
+            let text = if row.action == "status" {
+                format!("原任务：{}\n{}", t.id, t.text)
+            } else {
+                t.text
+            };
+            let mut reply = Self::reply(&row, &original, replay, t.state, text);
+            reply.exportable = t.exportable && reply.kind == Action::Export;
+            return Ok(reply);
+        }
+        Ok(Self::reply(
+            &row,
+            &original,
+            replay,
+            State::Unknown,
+            "无法从原宿主核实任务状态；不会重新派发。".into(),
+        ))
+    }
+    fn reply(row: &Row, orig: &Row, replay: bool, state: State, text: String) -> Reply {
+        Reply {
+            event: row.event.clone(),
+            task: orig.task.clone(),
+            state,
+            text,
+            replay,
+            kind: Action::stored(&row.action).expect("private action"),
+            exportable: false,
+        }
+    }
+    /// Claim the wire intent *before* sending. A lost ACK remains claimed after cold restart.
+    pub fn begin_delivery(&self, r: &Reply) -> Result<bool, BridgeError> {
+        self.db.begin_delivery(&r.event, r.phase())
+    }
+    /// Same durable final intent as passive completion, but only for the scope's current, unstopped original.
+    pub fn begin_notification(&self, input: &Inbound, reply: &Reply) -> Result<bool, BridgeError> {
+        let k = self.key(input)?;
+        if k.event != reply.event || reply.kind != Action::Submit || reply.state != State::Completed
+        {
+            return Ok(false);
+        }
+        let Some(id) = reply.task.as_deref() else {
+            return Ok(false);
+        };
+        self.db.begin_notification(&k, id)
+    }
+    pub fn finish_delivery(&self, r: &Reply, confirmed: bool) -> Result<(), BridgeError> {
+        self.db.finish_delivery(&r.event, r.phase(), confirmed)
+    }
+}
+impl Reply {
+    /// UTF-8 reading copy of verified A2A text artifacts only; never claim a generated local file.
+    pub fn export_bytes(&self) -> Option<&[u8]> {
+        self.exportable.then_some(self.text.as_bytes())
+    }
+    fn phase(&self) -> &'static str {
+        if self.kind != Action::Submit {
+            "control"
+        } else if matches!(self.state, State::Working | State::Unknown) {
+            "progress"
+        } else {
+            "final"
+        }
+    }
+}

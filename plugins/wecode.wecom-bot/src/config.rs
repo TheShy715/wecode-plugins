@@ -1,0 +1,361 @@
+use fs2::FileExt;
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use std::collections::HashSet;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use zeroize::Zeroizing;
+
+const SETTINGS: &str = "settings.json";
+const LIMIT: u64 = 64 * 1024;
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Settings {
+    pub(crate) version: u8,
+    pub bot_id: String,
+    pub secret: String,
+    #[serde(default)]
+    pub host_port: Option<u16>,
+    #[cfg(feature = "fixture")]
+    #[serde(default)]
+    pub fixture_peer: Option<std::net::SocketAddr>,
+    pub private_user: String,
+    #[serde(default)]
+    pub allowed_group: Option<String>,
+    #[serde(default)]
+    pub allowed_tools: Vec<String>,
+    #[serde(default)]
+    pub notify_completion: bool,
+}
+
+impl Drop for Settings {
+    fn drop(&mut self) {
+        use zeroize::Zeroize;
+        self.secret.zeroize();
+    }
+}
+
+#[derive(Clone)]
+pub struct StateDir(PathBuf);
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunStatus {
+    pub id: String,
+    pub phase: Phase,
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Phase {
+    Connecting,
+    Online,
+    Reconnecting,
+    Displaced,
+    Unauthorized,
+    Offline,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StopRequest {
+    id: String,
+}
+
+fn invalid(message: &'static str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message)
+}
+
+impl Settings {
+    fn valid_id(id: &str) -> bool {
+        !id.is_empty()
+            && id.len() <= 256
+            && id
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"_.@-".contains(&c))
+    }
+
+    fn validate(&self) -> io::Result<()> {
+        let mut tool_names = HashSet::new();
+        if self.version != 1
+            || !Self::valid_id(&self.bot_id)
+            || !Self::valid_id(&self.private_user)
+            || self
+                .allowed_group
+                .as_deref()
+                .is_some_and(|group| !Self::valid_id(group))
+            || self.allowed_tools.len() > 16
+            || self.allowed_tools.iter().any(|name| {
+                !tool_names.insert(name)
+                    || name.is_empty()
+                    || name.len() > 64
+                    || !name
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || b"_-".contains(&c))
+            })
+            || self.host_port == Some(0)
+            || self.secret.is_empty()
+            || self.secret.len() > 4096
+            || self.secret.chars().any(char::is_control)
+        {
+            return Err(invalid("invalid connection settings"));
+        }
+        Ok(())
+    }
+}
+
+impl StateDir {
+    pub fn open(path: &Path) -> io::Result<Self> {
+        if !path.is_absolute() {
+            return Err(invalid("state directory must be absolute"));
+        }
+        let metadata = fs::symlink_metadata(path)?;
+        if !metadata.is_dir() || metadata.file_type().is_symlink() {
+            return Err(invalid("state must be a private directory"));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if metadata.permissions().mode() & 0o077 != 0 {
+                return Err(invalid("state directory must be private (0700)"));
+            }
+        }
+        #[cfg(not(unix))]
+        return Err(invalid(
+            "private native storage has not been enabled on this platform",
+        ));
+        #[cfg(unix)]
+        Ok(Self(path.canonicalize()?))
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+
+    fn open_regular(path: &Path) -> io::Result<File> {
+        let meta = fs::symlink_metadata(path)?;
+        if !meta.is_file() || meta.file_type().is_symlink() {
+            return Err(invalid("state file is not regular"));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if meta.permissions().mode() & 0o077 != 0 {
+                return Err(invalid("state file is not private"));
+            }
+        }
+        File::open(path)
+    }
+
+    fn read<T: DeserializeOwned>(&self, name: &str) -> io::Result<Option<T>> {
+        let path = self.0.join(name);
+        let file = match Self::open_regular(&path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let mut data = Zeroizing::new(Vec::new());
+        file.take(LIMIT + 1).read_to_end(&mut data)?;
+        if data.len() as u64 > LIMIT {
+            return Err(invalid("state record exceeded its size limit"));
+        }
+        serde_json::from_slice(&data)
+            .map(Some)
+            .map_err(|_| invalid("malformed private state"))
+    }
+
+    fn write<T: Serialize>(&self, name: &str, value: &T) -> io::Result<()> {
+        let mut tmp = tempfile::NamedTempFile::new_in(&self.0)?;
+        serde_json::to_writer(&mut tmp, value)
+            .map_err(|_| invalid("failed to encode private state"))?;
+        tmp.flush()?;
+        tmp.as_file().sync_all()?;
+        tmp.persist(self.0.join(name)).map_err(|e| e.error)?;
+        #[cfg(unix)]
+        File::open(&self.0)?.sync_all()?;
+        Ok(())
+    }
+
+    pub fn settings(&self) -> io::Result<Settings> {
+        let settings: Settings = self
+            .read(SETTINGS)?
+            .ok_or_else(|| invalid("configure this connection locally first"))?;
+        settings.validate()?;
+        Ok(settings)
+    }
+
+    pub fn configure(&self, host_port: Option<u16>) -> io::Result<()> {
+        let _lock = self.acquire_runner()?;
+        let bot_id = rpassword::prompt_password("测试 Bot ID（不回显）：")?;
+        let secret = rpassword::prompt_password("Bot Secret（不回显）：")?;
+        let private_user = rpassword::prompt_password("唯一允许的企微私聊成员 userid（不回显）：")?;
+        let group = rpassword::prompt_password("额外允许该成员所在的群 chatid（留空仅私聊）：")?;
+        let tools =
+            rpassword::prompt_password("远程允许的现有宿主工具名（逗号分隔；留空为无工具）：")?;
+        let allowed_tools = if tools.trim().is_empty() {
+            Vec::new()
+        } else {
+            tools
+                .split(',')
+                .map(|value| value.trim().to_owned())
+                .collect()
+        };
+        let notify = rpassword::prompt_password(
+            "允许在原会话主动通知长任务完成？（输入 notify 才开启；留空关闭）：",
+        )?;
+        let notify_completion = match notify.as_str() {
+            "notify" => true,
+            "" => false,
+            _ => return Err(invalid("invalid completion notification approval")),
+        };
+        let settings = Settings {
+            version: 1,
+            bot_id,
+            secret,
+            host_port,
+            #[cfg(feature = "fixture")]
+            fixture_peer: None,
+            private_user,
+            allowed_group: (!group.is_empty()).then_some(group),
+            allowed_tools,
+            notify_completion,
+        };
+        settings.validate()?;
+        let answer = rpassword::prompt_password(
+            "仅连接获准的专用 Bot 和隔离 WeCode 实例，输入 approve 继续：",
+        )?;
+        if answer != "approve" {
+            return Err(invalid("configuration not approved"));
+        }
+        self.write(SETTINGS, &settings)
+    }
+
+    pub fn enable_background(&self) -> io::Result<()> {
+        // Validate only local settings; never connect or echo them from the command.
+        drop(self.settings()?);
+        let mut marker = tempfile::NamedTempFile::new_in(&self.0)?;
+        marker.write_all(b"enabled-v1\n")?;
+        marker.as_file().sync_all()?;
+        marker
+            .persist(self.0.join("background.enabled"))
+            .map_err(|e| e.error)?;
+        #[cfg(unix)]
+        File::open(&self.0)?.sync_all()?;
+        Ok(())
+    }
+
+    pub fn disable_background(&self) -> io::Result<()> {
+        match fs::remove_file(self.0.join("background.enabled")) {
+            Ok(()) => {
+                #[cfg(unix)]
+                File::open(&self.0)?.sync_all()?;
+                Ok(())
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn acquire_runner(&self) -> io::Result<File> {
+        let path = self.0.join("runner.lock");
+        let file = match Self::open_regular(&path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                let mut options = OpenOptions::new();
+                options.write(true).read(true).create_new(true);
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::OpenOptionsExt;
+                    options.mode(0o600);
+                }
+                match options.open(&path) {
+                    Ok(file) => file,
+                    Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                        Self::open_regular(&path)?
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+            Err(error) => return Err(error),
+        };
+        FileExt::try_lock_exclusive(&file)
+            .map_err(|_| invalid("connection is already running or locked"))?;
+        Ok(file)
+    }
+
+    fn running(&self) -> io::Result<bool> {
+        match Self::open_regular(&self.0.join("runner.lock")) {
+            Ok(file) => Ok(match FileExt::try_lock_exclusive(&file) {
+                Ok(()) => false,
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => true,
+                Err(error) => return Err(error),
+            }),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
+    pub fn background_enabled(&self) -> io::Result<bool> {
+        Ok(
+            match Self::open_regular(&self.0.join("background.enabled")) {
+                Ok(marker) => {
+                    let mut bytes = Vec::new();
+                    marker.take(32).read_to_end(&mut bytes)?;
+                    bytes == b"enabled-v1\n"
+                }
+                Err(e) if e.kind() == io::ErrorKind::NotFound => false,
+                Err(e) => return Err(e),
+            },
+        )
+    }
+
+    pub fn status(&self) -> io::Result<serde_json::Value> {
+        let configured = match Self::open_regular(&self.0.join(SETTINGS)) {
+            Ok(_) => true,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => false,
+            Err(e) => return Err(e),
+        };
+        let running = self.running()?;
+        let start_requested = self.background_enabled()?;
+        let last_phase = self
+            .read::<RunStatus>("run.json")?
+            .map(|status| status.phase);
+        let phase = match (running, last_phase) {
+            (true, Some(phase)) => phase,
+            (true, None) => Phase::Connecting,
+            (false, Some(phase @ (Phase::Displaced | Phase::Unauthorized))) => phase,
+            (false, _) => Phase::Offline,
+        };
+        Ok(
+            serde_json::json!({ "configured":configured, "running":running, "phase":phase, "start_requested":start_requested }),
+        )
+    }
+
+    pub fn report(&self, id: &str, phase: Phase) -> io::Result<()> {
+        self.write(
+            "run.json",
+            &RunStatus {
+                id: id.to_owned(),
+                phase,
+            },
+        )
+    }
+
+    pub fn request_stop(&self) -> io::Result<bool> {
+        if !self.running()? {
+            return Ok(false);
+        }
+        let status: RunStatus = self
+            .read("run.json")?
+            .ok_or_else(|| invalid("runner is starting; retry status before stopping"))?;
+        self.write("stop.json", &StopRequest { id: status.id })?;
+        Ok(true)
+    }
+
+    pub fn stop_requested(&self, id: &str) -> io::Result<bool> {
+        Ok(self
+            .read::<StopRequest>("stop.json")?
+            .is_some_and(|stop| stop.id == id))
+    }
+}

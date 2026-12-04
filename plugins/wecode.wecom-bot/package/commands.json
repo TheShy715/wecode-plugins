@@ -1,0 +1,29 @@
+{
+  "format": 1,
+  "commands": [
+    {
+      "name": "wecom-bot.status",
+      "description": "检查当前受管企微机器人连接的本地状态，不连接外部服务。",
+      "service": "wecom.bot.management",
+      "api_major": 1
+    },
+    {
+      "name": "wecom-bot.start",
+      "description": "在本机已安全配置并明确批准后，启用受监管企微后台连接；未配置不执行。",
+      "service": "wecom.bot.management",
+      "api_major": 1
+    },
+    {
+      "name": "wecom-bot.stop",
+      "description": "请求停止当前受管企微机器人的新消息接纳与投递。",
+      "service": "wecom.bot.management",
+      "api_major": 1
+    },
+    {
+      "name": "wecom-bot.manage",
+      "description": "用同一受管接口查看状态、启动已配置的连接或停止。",
+      "service": "wecom.bot.management",
+      "api_major": 1
+    }
+  ]
+}

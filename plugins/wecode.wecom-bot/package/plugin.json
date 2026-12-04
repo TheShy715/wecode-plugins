@@ -1,0 +1,21 @@
+{
+  "format": 1,
+  "id": "wecode.wecom-bot",
+  "version": "0.1.0",
+  "entry": "wecode-wecom-bot",
+  "provides": [
+    {
+      "name": "wecom.bot.management",
+      "api_major": 1
+    },
+    {
+      "name": "wecode.wecom-bot.background",
+      "api_major": 1
+    }
+  ],
+  "requires": [],
+  "host_requires": [
+    "background.service.v1",
+    "a2a.tool-scope.v1"
+  ]
+}

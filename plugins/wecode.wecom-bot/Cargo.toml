@@ -1,0 +1,30 @@
+[package]
+name = "wecode-wecom-bot"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "WeCom intelligent bot channel adapter for WeCode"
+
+[features]
+fixture = []
+
+[dependencies]
+aes = "0.8"
+base64 = "0.22"
+cbc = { version = "0.1", features = ["alloc"] }
+fastrand = "2"
+fs2 = "0.4"
+md-5 = "0.10"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+futures-util = { version = "0.3", features = ["sink"] }
+reqwest = { version = "0.12.28", default-features = false, features = ["json", "stream", "rustls-tls"] }
+rpassword = "7"
+rusqlite = { version = "0.32.1", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt", "sync", "time", "net", "signal", "io-util"] }
+tokio-tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots"] }
+url = "2"
+zeroize = "1"

@@ -1,0 +1,28 @@
+{
+  "format": 1,
+  "tools": [
+    {
+      "name": "wecom_bot_manage",
+      "description": "检查、启动或停止本机已安装且事先获准的企微机器人连接。查询无需连接；只在用户明确要求时执行 start 或 stop。不接收或返回 Bot ID、密钥、聊天正文或地址；首次配置使用本机 wecode plugins setup。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "operation": {
+            "type": "string",
+            "enum": [
+              "status",
+              "start",
+              "stop"
+            ]
+          }
+        },
+        "required": [
+          "operation"
+        ],
+        "additionalProperties": false
+      },
+      "service": "wecom.bot.management",
+      "api_major": 1
+    }
+  ]
+}

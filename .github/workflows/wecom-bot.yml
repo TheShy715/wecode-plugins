@@ -1,0 +1,21 @@
+name: WeCom bot package
+on:
+  push:
+    paths: ['plugins/wecode.wecom-bot/**', 'plugins/wecode.magpie/scripts/notices.py', '.github/workflows/wecom-bot.yml']
+  pull_request:
+    paths: ['plugins/wecode.wecom-bot/**', 'plugins/wecode.magpie/scripts/notices.py', '.github/workflows/wecom-bot.yml']
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: plugins/wecode.wecom-bot
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo fmt --check && cargo clippy --locked --all-targets --features fixture -- -D warnings
+      - run: cargo test --locked --all-targets --features fixture
+      - run: |
+          pkg="$(python3 scripts/pack.py --out "$RUNNER_TEMP/wecode-bot-candidate")"
+          python3 tests/package.py "$pkg"
