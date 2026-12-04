@@ -1,7 +1,7 @@
 //! Explicitly started channel worker. No trigger listens without local configuration.
 
 use crate::{
-    bridge::{Bridge, GroupGrant, Inbound, Policy, Prepared, Reply, State},
+    bridge::{Action, Bridge, GroupGrant, Inbound, Policy, Prepared, Reply, State},
     config::{Phase, StateDir},
     media::{Attachment, Delivery, IncomingPng, Kind, Origins},
     notifications::Notifications,
@@ -145,7 +145,7 @@ pub async fn run(
                             let Callback { target, input, kind } = callback;
                             match kind {
                                 CallbackKind::Text => {
-                                    let is_control = matches!(input.text.trim(), "/status" | "/stop" | "/new" | "/file");
+                                    let is_control = Action::parse(&input.text) != Action::Submit;
                                     let worker = if is_control && control.len() < 4 {
                                         Some(&mut control)
                                     } else if !is_control && jobs.len() < MAX_CALLBACKS {

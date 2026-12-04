@@ -25,6 +25,7 @@ struct Trace {
     hold_next: bool,
     fault_ctx: bool,
     strip_scope: bool,
+    send_error: Option<(i64, &'static str)>,
 }
 struct Peer {
     base: String,
@@ -61,6 +62,7 @@ async fn serve(mut s: TcpStream, base: String, log: Arc<Mutex<Trace>>, go: Arc<N
     };
     let mut hold = false;
     let mut echo = "";
+    let mut fault = None;
     let body = if head.starts_with("GET /.well-known/agent-card.json ") {
         let ext = if log.lock().unwrap().legacy {
             json!([])
@@ -104,11 +106,14 @@ async fn serve(mut s: TcpStream, base: String, log: Arc<Mutex<Trace>>, go: Arc<N
                 if !t.strip_scope {
                     echo = "A2A-Extensions: urn:wecode:a2a:tool-scope:v1\r\n";
                 }
+                fault = t.send_error.take();
                 let ctx = p["message"]["contextId"].as_str().unwrap();
                 let id = format!("actual-assigned-{}", t.sends.len() + 1);
                 let text = format!("original output {}", t.sends.len() + 1);
                 let task = json!({"id":id,"contextId":if t.fault_ctx{"foreign"}else{ctx},"status":{"state":if t.working{"TASK_STATE_WORKING"}else{"TASK_STATE_COMPLETED"}},"artifacts":[{"parts":[{"mediaType":"text/plain","text":text}]}]});
-                t.tasks.insert(id, task.clone());
+                if fault.is_none() {
+                    t.tasks.insert(id, task.clone());
+                }
                 t.sends.push(p.clone());
                 hold = std::mem::take(&mut t.hold_next);
                 if std::mem::take(&mut t.lose_next) {
@@ -128,7 +133,11 @@ async fn serve(mut s: TcpStream, base: String, log: Arc<Mutex<Trace>>, go: Arc<N
             }
             x => panic!("unexpected {x}"),
         };
-        json!({"id":rpc["id"],"jsonrpc":"2.0","result":result})
+        if let Some((code, message)) = fault {
+            json!({"id":rpc["id"],"jsonrpc":"2.0","error":{"code":code,"message":message}})
+        } else {
+            json!({"id":rpc["id"],"jsonrpc":"2.0","result":result})
+        }
     };
     if hold {
         go.notified().await
@@ -329,6 +338,92 @@ async fn lost_submission_and_mismatched_identity_never_redispatch_or_guess() {
         assert_eq!((t.sends.len(), t.gets, t.cancels), (1, 0, 0));
     }
 }
+#[tokio::test]
+async fn missing_model_is_a_definite_rejection_and_does_not_block_the_context() {
+    let d = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+    let p = Peer::new().await;
+    let db = d.path().join("j");
+    let b = Bridge::open(&db, &p.base, policy()).unwrap();
+    let first = inbound("no-model-first", "hello");
+    p.log.lock().unwrap().send_error = Some((-32603, "model not configured"));
+    let r = b.handle(&first).await.unwrap();
+    assert_eq!(r.state, State::Failed);
+    assert!(r.task.is_none() && r.text.contains("默认模型"));
+    drop(b);
+    let b = Bridge::open(&db, &p.base, policy()).unwrap();
+    assert_eq!(b.handle(&first).await.unwrap().state, State::Failed);
+    assert_eq!(p.log.lock().unwrap().sends.len(), 1);
+    assert_eq!(
+        b.handle(&inbound("new-message", "test"))
+            .await
+            .unwrap()
+            .state,
+        State::Completed
+    );
+    p.log.lock().unwrap().send_error = Some((-32603, "model not configured"));
+    assert_eq!(
+        b.handle(&inbound("no-model-mid", "second failure"))
+            .await
+            .unwrap()
+            .state,
+        State::Failed
+    );
+    assert_eq!(
+        b.handle(&inbound("after-fix", "continue healthy history"))
+            .await
+            .unwrap()
+            .state,
+        State::Completed
+    );
+    let t = p.log.lock().unwrap();
+    assert_eq!(t.sends.len(), 4);
+    assert_eq!(t.tasks.len(), 2);
+    assert!(
+        t.sends
+            .windows(2)
+            .all(|v| v[0]["message"]["contextId"] == v[1]["message"]["contextId"])
+    );
+}
+
+#[tokio::test]
+async fn explicitly_opening_an_independent_chat_keeps_older_unknown_receipts() {
+    let d = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+    let p = Peer::new().await;
+    let b = Bridge::open(&d.path().join("j"), &p.base, policy()).unwrap();
+    let original = inbound("unknown-first", "effect possibly committed");
+    p.log.lock().unwrap().send_error = Some((-32603, "model result unknown"));
+    assert_eq!(b.handle(&original).await.unwrap().state, State::Unknown);
+    assert_eq!(
+        b.handle(&inbound("not-explicit", "/new"))
+            .await
+            .unwrap()
+            .state,
+        State::Busy
+    );
+    assert_eq!(
+        b.handle(&inbound("explicit", "/new confirm"))
+            .await
+            .unwrap()
+            .state,
+        State::New
+    );
+    assert_eq!(b.handle(&original).await.unwrap().state, State::Unknown);
+    assert_eq!(p.log.lock().unwrap().sends.len(), 1);
+    assert_eq!(
+        b.handle(&inbound("new-msg", "independent task"))
+            .await
+            .unwrap()
+            .state,
+        State::Completed
+    );
+    let t = p.log.lock().unwrap();
+    assert_eq!(t.sends.len(), 2);
+    assert_ne!(
+        t.sends[0]["message"]["contextId"],
+        t.sends[1]["message"]["contextId"]
+    );
+}
+
 #[tokio::test]
 async fn late_reference_stops_once_and_duplicate_ctrl_cannot_cancel_new_turn() {
     let d = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();

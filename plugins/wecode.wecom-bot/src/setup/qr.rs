@@ -181,8 +181,8 @@ fn show_qr(url: &Url) -> io::Result<Option<tempfile::NamedTempFile>> {
     let qr = qrcode::QrCode::new(url.as_str()).map_err(|_| error("无法生成二维码。"))?;
     let file = private_png(&qr);
     #[cfg(target_os = "macos")]
-    let opened = io::IsTerminal::is_terminal(&io::stderr())
-        && file.as_ref().is_some_and(open_preview);
+    let opened =
+        io::IsTerminal::is_terminal(&io::stderr()) && file.as_ref().is_some_and(open_preview);
     #[cfg(not(target_os = "macos"))]
     let opened = false;
     if opened {

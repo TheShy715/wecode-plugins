@@ -126,14 +126,16 @@ pub(crate) enum Action {
     Export,
     Stop,
     New,
+    NewAfterUnconfirmed,
 }
 impl Action {
-    fn parse(s: &str) -> Self {
+    pub(crate) fn parse(s: &str) -> Self {
         match s.trim() {
             "/status" => Self::Status,
             "/file" => Self::Export,
             "/stop" => Self::Stop,
             "/new" => Self::New,
+            "/new confirm" => Self::NewAfterUnconfirmed,
             _ => Self::Submit,
         }
     }
@@ -144,6 +146,7 @@ impl Action {
             "file" => Ok(Self::Export),
             "stop" => Ok(Self::Stop),
             "new" => Ok(Self::New),
+            "new_confirm" => Ok(Self::NewAfterUnconfirmed),
             _ => Err(BridgeError::Storage),
         }
     }
@@ -154,6 +157,7 @@ impl Action {
             Self::Export => "file",
             Self::Stop => "stop",
             Self::New => "new",
+            Self::NewAfterUnconfirmed => "new_confirm",
         }
     }
 }
@@ -438,8 +442,12 @@ impl Bridge {
                             Ok(Self::reply(&row, &latest, false, t.state, t.text))
                         }
                         Err(err) => {
-                            self.db
-                                .lost_send(&row.event, matches!(err, Fault::Rejected))?;
+                            match err {
+                                Fault::ModelUnavailable => self.db.model_unavailable(&row.event)?,
+                                Fault::Rejected | Fault::Uncertain => self
+                                    .db
+                                    .lost_send(&row.event, matches!(err, Fault::Rejected))?,
+                            }
                             self.read(self.db.get(&row.event)?, false).await
                         }
                     };
@@ -510,6 +518,9 @@ impl Bridge {
         };
         let canned = match original.state.as_str() {
             "new" => Some((State::New, "已开始新会话。")),
+            "new_after_unconfirmed" => {
+                Some((State::New, "已开始独立的新会话。上一条仍未确认，没有重发。"))
+            }
             "idle" => Some((State::Idle, "此会话还没有任务。")),
             "busy" => Some((
                 State::Busy,
@@ -520,8 +531,12 @@ impl Bridge {
                 if row.action == "stop" {
                     "已记录停止请求，但尚无可核实的原任务引用；未确认停止。"
                 } else {
-                    "原提交的结果暂未确认；不会重复提交。"
+                    "原提交的结果暂未确认，不会重发。如需另开独立会话，请发送 /new confirm。"
                 },
+            )),
+            "model_unavailable" => Some((
+                State::Failed,
+                "WeCode 没有可用的默认模型，这条消息没有开始执行。请在本机连接并选择模型，然后发一条新消息。",
             )),
             "failed" if original.task.is_none() => Some((State::Failed, "宿主拒绝了本次提交。")),
             _ => None,

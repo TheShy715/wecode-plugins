@@ -189,11 +189,13 @@ impl Ledger {
                     if n>=16 {return Ok(Admission::Refused)}
                     "sending"
                 }
-                Action::New=>{
-                    if current.as_ref().is_some_and(Row::live) {"busy"} else {
+                Action::New | Action::NewAfterUnconfirmed=>{
+                    let leave_unknown=act==Action::NewAfterUnconfirmed
+                        && current.as_ref().is_some_and(|r|r.state=="unknown" && r.task.is_none());
+                    if current.as_ref().is_some_and(Row::live) && !leave_unknown {"busy"} else {
                         context=hash("ctx",&[&k.scope,&k.event]);
                         t.execute("UPDATE bot_scopes SET context=?1,newest=NULL,fence=fence+1 WHERE scope=?2",params![context,k.scope])?;
-                        "new"
+                        if leave_unknown {"new_after_unconfirmed"} else {"new"}
                     }
                 }
                 Action::Stop | Action::Status | Action::Export=>{
@@ -250,6 +252,26 @@ impl Ledger {
             params![key, if definite { "failed" } else { "unknown" }],
         )?;
         Ok(())
+    }
+    pub fn model_unavailable(&self, key: &str) -> Result<()> {
+        self.tx(|t| {
+            if t.execute(
+                "UPDATE bot_inbox SET state='model_unavailable' WHERE event=?1 AND state='sending' AND task IS NULL",
+                [key],
+            )? == 1 {
+                // The host rejected before reserving an input. Keep the result
+                // for original-ID replay, but restore the prior valid context head.
+                t.execute(
+                    "UPDATE bot_scopes SET newest=(SELECT r.event FROM bot_inbox r
+                        WHERE r.scope=bot_scopes.scope AND r.context=bot_scopes.context
+                        AND r.action='submit' AND r.state='completed'
+                        AND r.rowid<(SELECT rowid FROM bot_inbox WHERE event=?1)
+                        ORDER BY r.rowid DESC LIMIT 1) WHERE newest=?1",
+                    [key],
+                )?;
+            }
+            Ok(())
+        })
     }
     pub fn save_task(&self, key: &str, id: &str, state: State) -> Result<()> {
         let v = match state {

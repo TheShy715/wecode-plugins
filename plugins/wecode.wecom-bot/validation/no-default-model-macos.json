@@ -1,0 +1,9 @@
+{
+  "hostAppSha256": "9635f2400a102321ecc282cdfd828a806ea158ee5a3ef7d83cecddab84b383ef",
+  "fixtureAuthorSha256": "c7cb79406a203eb442dfd78624d6c036d557ff51dd88267be23ef78229536f1a",
+  "clearMissingDefaultModelReply": true,
+  "definiteRefusalNoTask": true,
+  "conversationUnblocked": true,
+  "modelRequests": 0,
+  "realWeCom": false
+}

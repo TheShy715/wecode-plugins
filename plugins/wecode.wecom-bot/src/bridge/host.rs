@@ -26,6 +26,7 @@ pub(super) struct Task {
 }
 pub(super) enum Fault {
     Rejected,
+    ModelUnavailable,
     Uncertain,
 }
 async fn json_body(mut r: Response, max: usize) -> Result<Value, BridgeError> {
@@ -188,8 +189,11 @@ impl Host {
         }
         if let Some(error) = body.get("error") {
             // Only a documented pre-admission invalid-request/unsupported-input fault is a known rejection.
-            return Err(match error["code"].as_i64() {
-                Some(-32600 | -32601 | -32602 | -32005 | -32008) => Fault::Rejected,
+            return Err(match (error["code"].as_i64(), error["message"].as_str()) {
+                (Some(-32603), Some("model not configured")) if method == "SendMessage" => {
+                    Fault::ModelUnavailable
+                }
+                (Some(-32600 | -32601 | -32602 | -32005 | -32008), _) => Fault::Rejected,
                 _ => Fault::Uncertain,
             });
         }

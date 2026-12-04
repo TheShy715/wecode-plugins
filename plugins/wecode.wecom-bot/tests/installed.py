@@ -5,7 +5,7 @@ loopback peers. Model fixture proves transport, authorization, tool execution an
 python3 -B tests/installed.py --fixture-bin /absolute/wecode-wecom-bot [--launcher /path/wecode]
 """
 import argparse, asyncio, base64, contextlib, csv, hashlib, http.server, json, os, pathlib, re
-import select, shutil, signal, socket, ssl, struct, subprocess, sys, tempfile, threading, time, zlib
+import select, shutil, signal, socket, sqlite3, ssl, struct, subprocess, sys, tempfile, threading, time, zlib
 from urllib.request import ProxyHandler, Request, build_opener
 
 HERE = pathlib.Path(__file__).resolve()
@@ -281,6 +281,10 @@ async def exercise(root,args):
     host=None;log=None;media=serve_tls(root) if args.with_png or args.expect_no_png else None
     try:
         app,profile,work,seal,base=binary_setup(root,args.fixture_bin,launcher,model,server.sockets[0].getsockname()[1],env,media)
+        if args.no_model:
+            configured=json.loads(profile.read_bytes())
+            configured.pop("providers");configured.pop("default_model")
+            write(profile,configured)
         log=(root/"service.log").open("ab")
         async def start_host():
             argv=([sys.executable,HERE,"--tui",launcher,profile] if args.auto
@@ -307,6 +311,19 @@ async def exercise(root,args):
         before=command("status",1);assert before["configured"] and not before["running"] and ws.auths==0
         assert command("start",2)["start_requested"]
         await ws.wait(lambda:ws.active is not None,"supervised WebSocket subscribe")
+        if args.no_model:
+            await ws.emit("no-model-first","hello")
+            reply=await ws.result("no-model-first")
+            assert reply["stream"]["finish"] and "没有可用的默认模型" in reply["stream"]["content"]
+            ledger=next(root.rglob("events.sqlite"))
+            with sqlite3.connect(ledger.as_uri()+"?mode=ro",uri=True) as db:
+                assert db.execute("SELECT state,task FROM bot_inbox WHERE action='submit'").fetchall()==[("model_unavailable",None)]
+                assert db.execute("SELECT newest FROM bot_scopes").fetchall()==[(None,)]
+            assert not model.requests and not (work/"effects.jsonl").exists()
+            command("stop",3);await ws.wait(lambda:ws.active is None,"no-model bot stopped")
+            return {"hostAppSha256":sha(app),"fixtureAuthorSha256":sha(args.fixture_bin),
+                    "clearMissingDefaultModelReply":True,"definiteRefusalNoTask":True,
+                    "conversationUnblocked":True,"modelRequests":0,"realWeCom":False}
         if args.dual or args.auto:
             peer_b=Synthetic("second.fixture.bot")
             server_b=await asyncio.start_server(peer_b.conn,"127.0.0.1",0)
@@ -482,6 +499,7 @@ def main():
     mode.add_argument("--dual",action="store_true",help="installed two-bot simultaneous lifecycle")
     mode.add_argument("--with-png",action="store_true",help="exercise scoped input through the real local HTTPS fixture")
     mode.add_argument("--expect-no-png",action="store_true",help="exercise refusal in an installed tool-scoped host predating PNG")
+    mode.add_argument("--no-model",action="store_true",help="exercise a clear, nonblocking refusal on an installed host without a model")
     a=cli.parse_args()
     a.fixture_bin=a.fixture_bin.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="wecode-bot-installed-") as d:
