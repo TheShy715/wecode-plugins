@@ -36,7 +36,7 @@ def setup_tty(exe,profile,media_origin=""):
     import pty
     pid,fd=pty.fork()
     if pid==0: os.execv(exe,[exe,"plugins","setup",PKG,"--profile",profile])
-    expected=[("选择接入方式","3"),("Bot ID",BOT),("Bot Secret",DUMMY),("userid",MEMBER),("chatid",ROOM),
+    expected=[("输入一个数字","3"),("Bot ID",BOT),("Bot Secret",DUMMY),("userid",MEMBER),("chatid",ROOM),
               ("工具名","inventory_count"),("HTTPS",media_origin),("notify",""),("approve","approve")]
     try:
         buf=b"";end=time.monotonic()+25

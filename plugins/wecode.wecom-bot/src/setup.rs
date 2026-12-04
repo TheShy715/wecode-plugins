@@ -27,18 +27,36 @@ pub(crate) fn error(message: impl Into<String>) -> io::Error {
     io::Error::other(Message(message.into()))
 }
 
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Mode {
     Scan,
     Manual,
     Advanced,
 }
+
 pub(crate) fn select() -> io::Result<Mode> {
-    eprintln!("1  企业微信扫码（默认）\n2  手填 Bot ID 和 Secret\n3  高级手填（自定义范围）");
-    match rpassword::prompt_password("选择接入方式 [1/2/3]：")?.trim() {
-        "" | "1" => Ok(Mode::Scan),
-        "2" => Ok(Mode::Manual),
-        "3" => Ok(Mode::Advanced),
-        _ => Err(error("请选择 1、2 或 3。")),
+    choose(io::stdin().lock(), io::stderr().lock())
+}
+
+fn choose(mut input: impl io::BufRead, mut output: impl io::Write) -> io::Result<Mode> {
+    writeln!(
+        output,
+        "1  企业微信扫码（默认）\n2  手填 Bot ID 和 Secret\n3  高级手填（自定义范围）"
+    )?;
+    let mut choice = String::new();
+    loop {
+        write!(output, "输入一个数字后按 Enter [1/2/3，默认 1]：")?;
+        output.flush()?;
+        choice.clear();
+        if input.read_line(&mut choice)? == 0 {
+            return Err(error("已取消设置。"));
+        }
+        match choice.trim() {
+            "" | "1" | "１" => return Ok(Mode::Scan),
+            "2" | "２" => return Ok(Mode::Manual),
+            "3" | "３" => return Ok(Mode::Advanced),
+            _ => writeln!(output, "只输入一个数字：1、2 或 3。")?,
+        }
     }
 }
 
@@ -169,6 +187,24 @@ mod tests {
     use serde_json::json;
     use tokio::net::TcpListener;
     use tokio_tungstenite::{accept_async, tungstenite::Message};
+
+    #[test]
+    fn menu_accepts_fullwidth_and_reprompts_after_multiple_digits() {
+        let mut output = Vec::new();
+        assert_eq!(
+            choose("123\n２\n".as_bytes(), &mut output).unwrap(),
+            Mode::Manual
+        );
+        let output = String::from_utf8(output).unwrap();
+        assert!(output.contains("只输入一个数字"));
+        assert_eq!(output.matches("输入一个数字后按 Enter").count(), 2);
+        assert_eq!(choose(b"\n".as_slice(), io::sink()).unwrap(), Mode::Scan);
+        assert_eq!(
+            choose("３\n".as_bytes(), io::sink()).unwrap(),
+            Mode::Advanced
+        );
+        assert!(choose(b"".as_slice(), io::sink()).is_err());
+    }
 
     #[tokio::test]
     async fn pairing_ignores_first_sender_wrong_bot_and_groups() {

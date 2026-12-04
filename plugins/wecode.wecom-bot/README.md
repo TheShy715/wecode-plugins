@@ -2,7 +2,7 @@
 
 让专门获准的企微成员把任务交给你指定的本机 WeCode 实例，并在原私聊或指定群聊中查看结果、查询状态或停止任务。机器人不运行另一套 Agent，也不需要公网回调服务器。
 
-**0.1.1 是本地候选，不是公开发行版。** 没有在官方目录登记下载包；目前不能用 `wecode plugins install wecom-bot` 从网上安装。普通用户端的商业账号、群可见性及实际送达仍需使用专用测试 Bot 验收。本插件不读取现有企微客户端的登录态。
+**0.1.2 是本地候选，不是公开发行版。** 没有在官方目录登记下载包；目前不能用 `wecode plugins install wecom-bot` 从网上安装。普通用户端的商业账号、群可见性及实际送达仍需使用专用测试 Bot 验收。本插件不读取现有企微客户端的登录态。
 
 ## 安装本地候选
 
@@ -19,7 +19,7 @@
    ```sh
    "$APP" plugin-packages install "$STORE" "$PACKAGE"
    "$APP" plugin-packages verify "$STORE"
-   wecode plugins enable wecode.wecom-bot@0.1.1 --profile "$PROFILE"
+   wecode plugins enable wecode.wecom-bot@0.1.2 --profile "$PROFILE"
    wecode plugins setup wecode.wecom-bot --profile "$PROFILE"
    ```
 
