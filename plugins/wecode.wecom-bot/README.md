@@ -2,7 +2,7 @@
 
 让专门获准的企微成员把任务交给你指定的本机 WeCode 实例，并在原私聊或指定群聊中查看结果、查询状态或停止任务。机器人不运行另一套 Agent，也不需要公网回调服务器。
 
-**0.1.0 是本地候选，不是公开发行版。** 没有在官方目录登记下载包；目前不能用 `wecode plugins install wecom-bot` 从网上安装。普通用户端的商业账号、群可见性及实际送达仍需使用专用测试 Bot 验收。本插件不读取现有企微客户端的登录态。
+**0.1.1 是本地候选，不是公开发行版。** 没有在官方目录登记下载包；目前不能用 `wecode plugins install wecom-bot` 从网上安装。普通用户端的商业账号、群可见性及实际送达仍需使用专用测试 Bot 验收。本插件不读取现有企微客户端的登录态。
 
 ## 安装本地候选
 
@@ -19,7 +19,7 @@
    ```sh
    "$APP" plugin-packages install "$STORE" "$PACKAGE"
    "$APP" plugin-packages verify "$STORE"
-   wecode plugins enable wecode.wecom-bot@0.1.0 --profile "$PROFILE"
+   wecode plugins enable wecode.wecom-bot@0.1.1 --profile "$PROFILE"
    wecode plugins setup wecode.wecom-bot --profile "$PROFILE"
    ```
 
@@ -27,7 +27,9 @@
 
 ## 连接和使用
 
-在企业微信创建**专用测试智能机器人**，选 **API 模式 / 长连接**。在刚才启动的**本机无回显向导**里输入 Bot ID、Secret、唯一允许的成员 userid。群 chatid 可留空；填写只允许同一获准成员在此群操作，不等于给全群本机权限。宿主工具默认为空，可选择已批准的有限工具名。图片下载默认关闭；确需开启时在向导中只填已核实并授权的 HTTPS 来源（只填源，不填下载链接或通配符）。若需要长任务完成后主动通知，只在向导中输入 `notify` 明确开启；默认关闭，仅允许同一次在线连接中的原文字任务回到原会话；图片长任务、重连后及进程重启后用 `/status` 查询，不自动补发。不要把 Secret 发给 WeCode 聊天、填到面板表单、命令行参数或环境变量。
+运行 `wecode plugins setup wecode.wecom-bot`，默认用手机企业微信扫描终端二维码创建或绑定机器人，无需复制 Bot ID 和 Secret。已经创建 API 模式长连接机器人的用户可以选择手填。扫码返回的是机器人凭据，不是扫码人身份；两种普通入口都需要你在**自己的企微账号**私聊机器人，发送终端提供的一次性配对命令。只有该账号获得权限，不接受群消息，也不会把第一条普通消息的发送者绑定为本人。取消、超时或凭据验证失败不替换旧配置；若已在使用旧连接，先从插件管理停止再重配。不要把 Secret 或配对码发给其他人、WeCode 聊天、面板表单或命令参数。
+
+普通设置默认支持聊天、状态、停止、文本结果导出及原私聊的长任务完成通知。通知仅限当前连接内的文字任务，不跨重连补发。确实需要指定群、额外工具或图片来源时，才选高级手填；它只允许单个明确指定的成员，选填群也不等于给全群授权。仅批准经过核实的 HTTPS 来源和必要的宿主工具。
 
 在该实例的 TUI `/commands` 或 Web 插件命令表单选「企微机器人」并启动，再查看状态。普通 WeCode 工具聊天也可以说「查看企微机器人的连接状态」或「启动已经配置好的企微机器人」；插件提供的 `wecom_bot_manage` 与面板共用查看、启动、停止操作，不接收账号或密钥。安装/启用、已安全配置、请求启动及实际在线是四件不同的事：`start_requested` 不代表订阅成功，只有 `phase=online` 才表示收到本代连接的订阅成功回执。准备关掉 TUI 后仍接收消息，应运行该测试实例的 `wecode serve --profile "$PROFILE"`（显式常驻）。使用面板的「停止」可停止该连接，停用插件可用 `wecode plugins disable wecode.wecom-bot --profile "$PROFILE"`。
 
@@ -52,6 +54,8 @@
 - 原始 PNG 的 SHA-256 用于确认重投身份，宿主向模型提供实际图片，且只保留模型用图和原件摘要，不声称 A2A 冷读接口能取回原始文件。商业服务域名、配额、回复时间窗与送达仍需要真实测试账号验证，不能由本机合成对端代替。当前不会显示逐 Token 增量，也不支持将普通上传文件注入宿主。
 
 ## 协议来源及无凭据验证
+
+扫码创建和结果查询参考企业微信官方 CLI 的 [扫码实现（固定提交）](https://github.com/WecomTeam/wecom-cli/blob/078e7e10c2c815734892d60b915f155d39e6687b/crates/wecom-cli/src/auth/qrcode.rs)。普通手填不调用扫码服务。
 
 参考企业微信的 [Node SDK 1.0.6（固定提交，MIT）](https://github.com/WecomTeam/aibot-node-sdk/tree/80615b987ef69c6028ad764924609247c0725955) 与 [Python SDK 1.0.1（固定提交，MIT）](https://github.com/WecomTeam/wecom-aibot-python-sdk/tree/6bcb59a9a636c566f4c6ea5268b228e3def1611a)。这是独立 Rust 实现，不捆绑这两个 SDK。
 

@@ -36,7 +36,7 @@ def setup_tty(exe,profile,media_origin=""):
     import pty
     pid,fd=pty.fork()
     if pid==0: os.execv(exe,[exe,"plugins","setup",PKG,"--profile",profile])
-    expected=[("Bot ID",BOT),("Bot Secret",DUMMY),("userid",MEMBER),("chatid",ROOM),
+    expected=[("选择接入方式","3"),("Bot ID",BOT),("Bot Secret",DUMMY),("userid",MEMBER),("chatid",ROOM),
               ("工具名","inventory_count"),("HTTPS",media_origin),("notify",""),("approve","approve")]
     try:
         buf=b"";end=time.monotonic()+25
@@ -219,7 +219,7 @@ def binary_setup(root,fixture,launcher,model,wsport,env,media=None):
     exe=pack/json.loads((pack/"plugin.json").read_bytes())["entry"];shutil.copy2(fixture,exe);exe.chmod(0o755)
     run([app,"plugin-packages","init-managed",store],env)
     seal=json.loads(run([app,"plugin-packages","install",store,pack],env))["sha256"]
-    choice=root/"selection.json";write(choice,{"instance":"local","enabled":[{"id":PKG,"version":"0.1.0"}],"providers":[]})
+    choice=root/"selection.json";write(choice,{"instance":"local","enabled":[{"id":PKG,"version":json.loads((pack/"plugin.json").read_bytes())["version"]}],"providers":[]})
     run([app,"plugin-instances","save",db,0,choice,"--store",store],env)
     hostport=port();profile=root/"config.json";write(profile,{"working_directory":str(work),"web_directory":str(app.parent/"web/dist"),"port":hostport,
          "plugins":{"instance":"local","instances_db":str(db),"package_store":str(store)},

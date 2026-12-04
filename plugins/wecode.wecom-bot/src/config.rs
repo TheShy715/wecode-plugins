@@ -76,12 +76,16 @@ fn invalid(message: &'static str) -> io::Error {
 }
 
 impl Settings {
-    fn valid_id(id: &str) -> bool {
+    pub(crate) fn valid_id(id: &str) -> bool {
         !id.is_empty()
             && id.len() <= 256
             && id
                 .bytes()
                 .all(|c| c.is_ascii_alphanumeric() || b"_.@-".contains(&c))
+    }
+
+    pub(crate) fn valid_secret(secret: &str) -> bool {
+        !secret.is_empty() && secret.len() <= 4096 && !secret.chars().any(char::is_control)
     }
 
     fn validate(&self) -> io::Result<()> {
@@ -104,9 +108,7 @@ impl Settings {
             })
             || crate::media::Origins::approved(&self.media_origins).is_err()
             || self.host_port == Some(0)
-            || self.secret.is_empty()
-            || self.secret.len() > 4096
-            || self.secret.chars().any(char::is_control)
+            || !Self::valid_secret(&self.secret)
         {
             return Err(invalid("invalid connection settings"));
         }
@@ -196,42 +198,69 @@ impl StateDir {
 
     pub fn configure(&self, host_port: Option<u16>) -> io::Result<()> {
         let _lock = self.acquire_runner()?;
-        let bot_id = rpassword::prompt_password("测试 Bot ID（不回显）：")?;
-        let secret = rpassword::prompt_password("Bot Secret（不回显）：")?;
+        let mode = crate::setup::select()?;
+        if matches!(mode, crate::setup::Mode::Advanced) {
+            return self.configure_advanced(host_port);
+        }
+        let (bot_id, mut secret, private_user) = crate::setup::basic(mode)?;
+        let settings = Settings {
+            version: 1,
+            bot_id,
+            secret: std::mem::take(&mut *secret),
+            host_port,
+            #[cfg(feature = "fixture")]
+            fixture_peer: None,
+            #[cfg(feature = "fixture")]
+            fixture_media_peer: None,
+            #[cfg(feature = "fixture")]
+            fixture_media_ca: None,
+            private_user,
+            allowed_group: None,
+            allowed_tools: Vec::new(),
+            notify_completion: true,
+            media_origins: Vec::new(),
+        };
+        settings.validate()?;
+        self.write(SETTINGS, &settings)?;
+        eprintln!("已配对，仅你本人可通过机器人私聊使用 WeCode。请在插件管理中启动连接。");
+        Ok(())
+    }
+
+    fn configure_advanced(&self, host_port: Option<u16>) -> io::Result<()> {
+        let (bot_id, mut secret) = crate::setup::manual()?;
         let private_user = rpassword::prompt_password("唯一允许的企微私聊成员 userid（不回显）：")?;
+        if !Settings::valid_id(&private_user) {
+            return Err(crate::setup::error("成员 userid 格式无效。"));
+        }
         let group = rpassword::prompt_password("额外允许该成员所在的群 chatid（留空仅私聊）：")?;
         let tools =
             rpassword::prompt_password("远程允许的现有宿主工具名（逗号分隔；留空为无工具）：")?;
-        let allowed_tools = if tools.trim().is_empty() {
-            Vec::new()
-        } else {
-            tools
-                .split(',')
-                .map(|value| value.trim().to_owned())
-                .collect()
-        };
         let origins =
             rpassword::prompt_password("允许下载图片的 HTTPS 来源（逗号分隔；留空不下载）：")?;
-        let media_origins = if origins.trim().is_empty() {
-            Vec::new()
-        } else {
-            origins
-                .split(',')
-                .map(|origin| origin.trim().to_owned())
-                .collect()
+        let list = |value: &str| {
+            if value.trim().is_empty() {
+                Vec::new()
+            } else {
+                value
+                    .split(',')
+                    .map(|part| part.trim().to_owned())
+                    .collect()
+            }
         };
+        let allowed_tools = list(&tools);
+        let media_origins = list(&origins);
         let notify = rpassword::prompt_password(
             "允许在原会话主动通知长任务完成？（输入 notify 才开启；留空关闭）：",
         )?;
         let notify_completion = match notify.as_str() {
             "notify" => true,
             "" => false,
-            _ => return Err(invalid("invalid completion notification approval")),
+            _ => return Err(crate::setup::error("通知选项只能输入 notify 或留空。")),
         };
         let settings = Settings {
             version: 1,
             bot_id,
-            secret,
+            secret: std::mem::take(&mut *secret),
             host_port,
             #[cfg(feature = "fixture")]
             fixture_peer: None,

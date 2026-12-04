@@ -28,9 +28,13 @@ pub fn run() -> Result<(), String> {
         ["--wecode-local-setup"] => {
             let path = std::env::var_os("WECODE_PLUGIN_DATA_DIR")
                 .ok_or("managed state directory was not granted")?;
-            StateDir::open(Path::new(&path))
-                .and_then(|state| state.configure(None))
-                .map_err(|_| "private configuration failed".into())
+            let state = StateDir::open(Path::new(&path)).map_err(|_| "本机私有配置目录不可用。")?;
+            state.configure(None).map_err(|e| {
+                e.get_ref()
+                    .and_then(|cause| cause.downcast_ref::<crate::setup::Message>())
+                    .map(ToString::to_string)
+                    .unwrap_or_else(|| "无法读取终端、配置无效或连接正在使用，未保存设置。".into())
+            })
         }
         ["--wecode-background", endpoint] => {
             let port = endpoint

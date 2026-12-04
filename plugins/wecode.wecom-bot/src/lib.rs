@@ -6,4 +6,5 @@ pub mod media;
 mod notifications;
 pub mod reply;
 pub mod runner;
+mod setup;
 pub mod wire;

@@ -18,7 +18,7 @@ fn fixture() -> (tempfile::TempDir, StateDir) {
 fn status_on_empty_managed_install_is_read_only_and_never_accepts_secret_input() {
     let (dir, state) = fixture();
     let provider = json!({"package":"wecode.wecom-bot","artifact":"test","service":"wecom.bot.management","api_major":1,"process_generation":"one"});
-    let init = json!({"version":1,"message":{"kind":"initialize","provider":provider,"package_version":"0.1.0"}});
+    let init = json!({"version":1,"message":{"kind":"initialize","provider":provider,"package_version":env!("CARGO_PKG_VERSION")}});
     let address = json!({"provider":provider,"call":{"task":{"instance":"local","task":"one"},"epoch":0,"invocation":"read"}});
     let calls: Vec<_> = [json!({}),json!({"secret":"forbidden-log-marker"})].into_iter().map(|input|
         json!({"version":1,"message":{"kind":"call","request":{"address":address,"method":"command.run","arguments":{"package":"wecode.wecom-bot","command":"wecom-bot.status","input":input}}}})
@@ -62,7 +62,7 @@ fn stop_request_is_scoped_to_one_running_generation() {
 fn natural_language_tool_uses_same_secret_free_status_and_cannot_start_unconfigured() {
     let (dir, state) = fixture();
     let provider = json!({"package":"wecode.wecom-bot","artifact":"test","service":"wecom.bot.management","api_major":1,"process_generation":"one"});
-    let init = json!({"version":1,"message":{"kind":"initialize","provider":provider,"package_version":"0.1.0"}});
+    let init = json!({"version":1,"message":{"kind":"initialize","provider":provider,"package_version":env!("CARGO_PKG_VERSION")}});
     let call = |name, args| json!({"version":1,"message":{"kind":"call","request":{"address":{"provider":provider,"call":{"invocation":name}},"method":"wecom_bot_manage","arguments":args}}});
     let status = call("status", json!({"operation":"status"}));
     let start = call("start", json!({"operation":"start"}));
