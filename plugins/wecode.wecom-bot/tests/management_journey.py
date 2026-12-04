@@ -35,6 +35,8 @@ async def journey(root, opts):
     home = root / "home"
     home.mkdir()
     env.update(HOME=str(home), TERM="xterm-256color", PYTHONDONTWRITEBYTECODE="1")
+    if opts.theme:
+        env["WECODE_TUI_THEME"] = opts.theme
     launcher = Path(json.loads(subprocess.check_output([opts.launcher, "plugin-kit"]))["app"]).parent / "wecode"
     screen, window, native = None, None, None
     states = {}
@@ -42,8 +44,13 @@ async def journey(root, opts):
 
     def capture(label):
         states[label] = screen.screen()
+        # Preserve the actual PTY cell styling, not a hand-drawn approximation.
+        # Restore rows using absolute cursor moves to avoid a wrap at the right edge.
+        grid = screen.mux("capture-pane","-e","-p","-t","fixture:0.0").splitlines()
+        vt = "\x1b[2J"+ "".join(f"\x1b[{row};1H{line}" for row,line in enumerate(grid,1)) +"\x1b[?25l"
+        (opts.out / (label+".vt")).write_bytes(vt.encode())
         if opts.native:
-            native.shot(opts.out, window, label, "terminal default", label, "Terminal.app attached to isolated live WeCode TUI")
+            native.shot(opts.out, window, label, opts.theme or "terminal default", label, "Terminal.app attached to isolated live WeCode TUI")
 
     try:
         app, profile, _, _, base = binary_setup(root, opts.fixture_bin, launcher, model, port, env, seed=False)
@@ -132,7 +139,7 @@ async def journey(root, opts):
                 "fixturePluginSha256":sha(opts.fixture_bin), "add":2, "focusKey":"Tab",
                 "renamed":"项目助手", "cancelPreservedCredential":True, "confirmedRemovedOnlySelectedCredential":True,
                 "dimensions": [[120,36],[44,16]], "screens": states, "nativeWindowsCaptured": bool(opts.native),
-                "actualWeComAccount":False,"modelCalls":model.posts}
+                "theme":opts.theme or "terminal default", "actualWeComAccount":False,"modelCalls":model.posts}
     finally:
         if window:
             native.close(window)
@@ -158,6 +165,7 @@ if __name__ == "__main__":
     p.add_argument("--launcher", required=True)
     p.add_argument("--fixture-bin", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--theme", choices=["dark","light"], help="optional existing user theme override; leave unset for normal startup")
     p.add_argument("--native", type=Path, help="optional WeCode experiments/terminal directory containing capture helpers")
     opts=p.parse_args(); opts.out.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="wecode-management-ui-") as scratch:

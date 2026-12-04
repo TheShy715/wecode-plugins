@@ -120,10 +120,17 @@ impl Bot {
                     &settings.private_user,
                 ],
             );
-            if let Ok(Some((context, task))) = crate::ledger::Ledger::current_reference(
+            let reference = match crate::ledger::Ledger::current_reference(
                 &self.state.path().join("events.sqlite"),
                 &scope,
             ) {
+                Ok(reference) => reference,
+                Err(_) => {
+                    v["sessions_unavailable"] = json!(true);
+                    continue;
+                }
+            };
+            if let Some((context, task)) = reference {
                 if let Some((thread, run)) = bridge::ordinary_task_reference(&task) {
                     sessions
                         .push(json!({"name":name,"mode":"tools","threadId":thread,"runId":run}));
@@ -558,6 +565,38 @@ mod tests {
         assert_eq!(mixed["rows"].as_array().unwrap().len(), 2);
         assert!(m.call("start", Some(&a.key), None).is_err());
         assert_eq!(fs::read(b.state.path().join("settings.json")).unwrap(), old);
+    }
+
+    #[test]
+    fn unreadable_sessions_are_not_reported_as_waiting_for_first_message() {
+        let (_root, m) = fixture();
+        let damaged = m.add(settings("fixture-damaged-history")).unwrap();
+        let empty = m.add(settings("fixture-no-messages")).unwrap();
+        fs::write(
+            damaged.state.path().join("events.sqlite"),
+            b"invalid ledger",
+        )
+        .unwrap();
+
+        let panel = m.panel().unwrap();
+        let rows = panel["rows"].as_array().unwrap();
+        let bad = rows.iter().find(|row| row["key"] == damaged.key).unwrap();
+        let other = rows.iter().find(|row| row["key"] == empty.key).unwrap();
+        assert!(
+            bad["detail"]
+                .as_str()
+                .unwrap()
+                .contains("会话列表暂时无法完整读取")
+        );
+        assert!(!bad["detail"].as_str().unwrap().contains("等待首次消息"));
+        assert_eq!(bad["status"], "已停止");
+        assert_eq!(bad["actions"], other["actions"]);
+        assert!(other["detail"].as_str().unwrap().contains("等待首次消息"));
+        assert!(!empty.state.path().join("events.sqlite").exists());
+        assert_eq!(
+            fs::read(damaged.state.path().join("events.sqlite")).unwrap(),
+            b"invalid ledger"
+        );
     }
 
     #[test]

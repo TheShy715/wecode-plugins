@@ -53,6 +53,9 @@ impl Bot {
             let next = match (phase, sessions.is_empty()) {
                 ("认证失败", _) => "请停止并重新绑定凭据。",
                 ("连接被替换", _) => "请先关闭其他使用同一机器人的连接。",
+                _ if status["sessions_unavailable"] == true => {
+                    "会话列表暂时无法完整读取，请稍后再试。"
+                }
                 (_, true) => "等待首次消息",
                 _ => "选择下方会话即可继续对话。",
             };
