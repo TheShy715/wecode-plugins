@@ -9,7 +9,7 @@
     },
     {
       "name": "wecom-bot.start",
-      "description": "启用已在本机批准的连接。首次先在本机终端运行 wecode plugins setup wecode.wecom-bot。",
+      "description": "启动已经添加的企微机器人。首次在本机 WeCode 中打开 /plugins → 企微机器人 → 添加机器人。",
       "service": "wecom.bot.management",
       "api_major": 1
     },

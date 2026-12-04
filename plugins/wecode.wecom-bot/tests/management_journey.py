@@ -105,6 +105,8 @@ async def journey(root, opts):
                   if json.loads(p.read_bytes()).get("bot_id") == peer.bot]
         path, = before
         before_bytes = path.read_bytes()
+        first, = [p for p in root.rglob("settings.json") if json.loads(p.read_bytes()).get("bot_id") == BOT]
+        first_bytes = first.read_bytes()
         screen.keys("Escape")
         await screen.wait("重命名")
         assert path.read_bytes() == before_bytes
@@ -112,12 +114,28 @@ async def journey(root, opts):
         await screen.wait("确定解绑吗")
         screen.keys("Enter")
         await screen.wait("已解绑")
-        assert not path.exists()
+        assert not path.exists() and first.read_bytes() == first_bytes
         assert any("本机设置" in row for row in screen.screen().splitlines())
         screen.keys("Escape")
         await screen.wait("Tab 详情")
         assert any("项目助手" in row and "已解绑" in row for row in screen.screen().splitlines())
         assert any("机器人 1" in row and "已停止" in row for row in screen.screen().splitlines())
+        if opts.check_unreadable:
+            await screen.select("机器人 1", key="Tab")
+            await screen.wait("等待首次消息")
+            screen.keys("Escape")
+            await screen.wait("Tab 详情")
+            ledger = first.parent / "events.sqlite"
+            # This slot was never started. Inject a fault only into its isolated test directory.
+            with ledger.open("xb") as f:
+                f.write(b"fixture unreadable history")
+            await screen.select("机器人 1", key="Tab")
+            detail = await screen.wait("会话列表暂时无法完整读取")
+            assert "等待首次消息" not in detail and "已停止" in detail
+            assert ledger.read_bytes() == b"fixture unreadable history"
+            screen.keys("Escape")
+            await screen.wait("Tab 详情")
+            assert any("项目助手" in row and "已解绑" in row for row in screen.screen().splitlines())
         if window:
             # Detach only the isolated window observer, never the fixture's runner.
             clients = screen.mux("list-clients","-F","#{client_tty}").splitlines()
@@ -139,6 +157,7 @@ async def journey(root, opts):
                 "fixturePluginSha256":sha(opts.fixture_bin), "add":2, "focusKey":"Tab",
                 "renamed":"项目助手", "cancelPreservedCredential":True, "confirmedRemovedOnlySelectedCredential":True,
                 "dimensions": [[120,36],[44,16]], "screens": states, "nativeWindowsCaptured": bool(opts.native),
+                "unreadableHistoryNegativeControl":opts.check_unreadable,
                 "theme":opts.theme or "terminal default", "actualWeComAccount":False,"modelCalls":model.posts}
     finally:
         if window:
@@ -165,6 +184,7 @@ if __name__ == "__main__":
     p.add_argument("--launcher", required=True)
     p.add_argument("--fixture-bin", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--check-unreadable", action="store_true", help="inject a broken test history after normal operations")
     p.add_argument("--theme", choices=["dark","light"], help="optional existing user theme override; leave unset for normal startup")
     p.add_argument("--native", type=Path, help="optional WeCode experiments/terminal directory containing capture helpers")
     opts=p.parse_args(); opts.out.mkdir(parents=True,exist_ok=True)
