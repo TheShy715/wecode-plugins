@@ -9,12 +9,14 @@ mod png;
 #[derive(Clone, Copy)]
 pub(crate) enum InputMedia<'a> {
     Png(&'a [u8]),
+    FilePng(&'a [u8]),
     TextFile(&'a [u8]),
 }
 impl InputMedia<'_> {
-    fn domain(self) -> &'static str {
+    pub(crate) fn domain(self) -> &'static str {
         match self {
             Self::Png(_) => "png",
+            Self::FilePng(_) => "file:image/png",
             Self::TextFile(_) => "file:text/plain",
         }
     }
@@ -448,27 +450,24 @@ impl Bridge {
         &self,
         v: &Inbound,
         ticket: Prepared,
-        bytes: &[u8],
+        media: InputMedia<'_>,
         digest: &[u8; 32],
         still_current: impl Fn() -> bool,
     ) -> Result<Reply, BridgeError> {
         if v.group.is_some() || self.host.native.is_none() || !still_current() {
             return Err(BridgeError::Denied);
         }
-        if bytes.is_empty()
-            || bytes.len() > 64 * 1024
-            || std::str::from_utf8(bytes).is_err()
-            || <[u8; 32]>::from(sha2::Sha256::digest(bytes)) != *digest
-        {
-            return Err(BridgeError::Invalid);
+        match media {
+            InputMedia::FilePng(bytes) => png::validate(bytes, digest)?,
+            InputMedia::TextFile(bytes)
+                if !bytes.is_empty()
+                    && bytes.len() <= 64 * 1024
+                    && std::str::from_utf8(bytes).is_ok()
+                    && <[u8; 32]>::from(Sha256::digest(bytes)) == *digest => {}
+            _ => return Err(BridgeError::Invalid),
         }
-        self.execute(
-            v,
-            ticket,
-            Some((InputMedia::TextFile(bytes), digest)),
-            still_current,
-        )
-        .await
+        self.execute(v, ticket, Some((media, digest)), still_current)
+            .await
     }
     async fn execute(
         &self,

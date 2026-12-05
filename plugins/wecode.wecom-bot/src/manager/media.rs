@@ -1,28 +1,12 @@
 //! A private local setting for an already-bound owner. A callback cannot
 //! authorize its own download destination, change tools or bind a workspace.
 use super::{Manager, setup, workspace::Existing};
-use crate::{config::StateDir, media::Origins};
-use serde::{Deserialize, Serialize};
+use crate::media::Origins;
+mod grant;
 use std::io::{self, Write};
-const FILE_GRANT: &str = "input-file-origins-v1.json";
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct FileGrant {
-    binding: String,
-    origins: Vec<String>,
-}
-impl StateDir {
-    pub(crate) fn input_file_origins(&self, binding: &str) -> io::Result<Vec<String>> {
-        let grant: Option<FileGrant> = self.read(FILE_GRANT)?;
-        Ok(grant
-            .filter(|g| g.binding == binding)
-            .map_or_else(Vec::new, |g| g.origins))
-    }
-}
-
 impl Manager {
     pub(super) fn choose_owner_media(&self, rows: &[Existing], files: bool) -> io::Result<()> {
-        let what = if files { "文本文件" } else { "图片" };
+        let what = if files { "文件" } else { "图片" };
         let owners: Vec<_> = rows.iter().filter(|r| r.binding.is_some()).collect();
         let selected = if let [one] = owners.as_slice() {
             *one
@@ -40,15 +24,16 @@ impl Manager {
                 .copied()
                 .ok_or_else(|| setup::error("未找到这个机器人。"))?
         };
-        let values = if files {
-            selected.bot.state.input_file_origins(
+        let (values, png) = if files {
+            let policy = selected.bot.state.input_file_policy(
                 selected
                     .binding
                     .as_deref()
                     .ok_or_else(|| setup::error("请先绑定机器人。"))?,
-            )?
+            )?;
+            (policy.origins, policy.png)
         } else {
-            selected.bot.state.settings()?.media_origins.clone()
+            (selected.bot.state.settings()?.media_origins.clone(), false)
         };
         let current = Origins::approved(&values)
             .map_err(|_| setup::error("现有来源无效。"))?
@@ -56,12 +41,25 @@ impl Manager {
         let shown = if current.is_empty() {
             "未允许".into()
         } else {
-            current.join("、")
+            if files {
+                format!(
+                    "{}（{}）",
+                    current.join("、"),
+                    if png { "文本、PNG" } else { "仅文本" }
+                )
+            } else {
+                current.join("、")
+            }
         };
         eprintln!("{} · 当前{what}来源：{shown}", selected.bot.label()?);
         eprintln!(
             "仅填写你已核实的企微 HTTPS 下载来源，例如 https://cdn.example.com。不要粘贴带路径或密钥的下载链接。"
         );
+        if files {
+            eprintln!(
+                "保存后允许接收这个来源的 UTF-8 文本（64 KiB 内）和静态 PNG 文件（512 KiB 内）；以前只允许文本的设置不会自动扩大。"
+            );
+        }
         let input = read("输入新的来源替换原设置，- 清除，直接回车不改：")?;
         if input.is_empty() {
             return Ok(());
@@ -103,13 +101,10 @@ impl Manager {
             return Err(setup::error("机器人绑定已变化，未更改来源。"));
         }
         if files {
-            return selected.bot.state.write(
-                FILE_GRANT,
-                &FileGrant {
-                    binding: current.unwrap(),
-                    origins,
-                },
-            );
+            return selected
+                .bot
+                .state
+                .save_file_policy(&current.unwrap(), &origins);
         }
         settings.media_origins = origins;
         selected

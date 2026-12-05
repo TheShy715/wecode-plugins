@@ -1,11 +1,13 @@
 //! The channel admits one native PNG at the public A2A image boundary;
 //! broader transport capabilities do not grant the agent access to files.
-use super::{Error, Kind, MediaRef, Origins, check_message_scope, download};
+use super::{Attachment, Error, Kind, MediaRef, Origins, check_message_scope, download};
 use crate::reply::MessageScope;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{io::Cursor, time::Instant};
 
+const TEXT_BYTES: usize = 64 * 1024;
+const PNG_MAGIC: &[u8] = b"\x89PNG\r\n\x1a\n";
 const PNG_BYTES: usize = 512 * 1024;
 const PNG_DIMENSION: u32 = 2048;
 const PNG_PIXELS: u32 = 1024 * 1024;
@@ -54,13 +56,45 @@ impl IncomingPng {
 
     fn decode(self, ciphertext: Vec<u8>) -> Result<PngInput, Error> {
         let bytes = download::decrypt(ciphertext, &self.reference.key)?;
-        check_png(&bytes)?;
-        Ok(PngInput {
-            scope: self.reference.scope,
-            sha256: Sha256::digest(&bytes).into(),
-            bytes,
-            caption: self.caption,
+        PngInput::checked(self.reference.scope, self.caption, bytes)
+    }
+}
+
+/// Content-verified originals; neither a filename nor a MIME claim grants a type.
+/// Legacy file grants still download at their original text-only limit.
+pub(crate) enum ReceivedFile {
+    Text(Attachment),
+    Png(PngInput),
+}
+impl MediaRef {
+    pub(crate) async fn fetch_file(
+        self,
+        scope: &MessageScope,
+        origins: &Origins,
+        png_allowed: bool,
+    ) -> Result<ReceivedFile, Error> {
+        if self.kind != Kind::File {
+            return Err(Error::Unsupported);
+        }
+        let wire = self
+            .download(
+                scope,
+                origins,
+                if png_allowed { PNG_BYTES } else { TEXT_BYTES },
+            )
+            .await?;
+        tokio::task::spawn_blocking(move || {
+            let bytes = download::decrypt(wire, &self.key)?;
+            if png_allowed && bytes.starts_with(PNG_MAGIC) {
+                return PngInput::checked(self.scope, None, bytes).map(ReceivedFile::Png);
+            }
+            if bytes.len() > TEXT_BYTES {
+                return Err(Error::Limit);
+            }
+            Attachment::from_host_bytes(&self.scope, Kind::File, bytes).map(ReceivedFile::Text)
         })
+        .await
+        .map_err(|_| Error::Invalid)?
     }
 }
 
@@ -112,6 +146,20 @@ pub struct PngInput {
 pub type PngParts<'a> = (Option<&'a str>, &'a [u8], &'a [u8; 32]);
 
 impl PngInput {
+    fn checked(
+        scope: MessageScope,
+        caption: Option<String>,
+        bytes: Vec<u8>,
+    ) -> Result<Self, Error> {
+        check_png(&bytes)?;
+        Ok(Self {
+            scope,
+            sha256: Sha256::digest(&bytes).into(),
+            bytes,
+            caption,
+        })
+    }
+
     pub fn parts_for(&self, scope: &MessageScope) -> Result<PngParts<'_>, Error> {
         if &self.scope != scope {
             return Err(Error::Scope);
@@ -124,7 +172,7 @@ fn check_png(bytes: &[u8]) -> Result<(), Error> {
     if bytes.len() > PNG_BYTES {
         return Err(Error::Limit);
     }
-    if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+    if !bytes.starts_with(PNG_MAGIC) {
         return Err(Error::Unsupported);
     }
     let mut cursor = Cursor::new(bytes);

@@ -359,6 +359,7 @@ impl Manager {
         let slots = self.slots()?;
         if let Some(slot) = slots.iter().find(|bot| bot.key == key) {
             let _worker = slot.state.acquire_runner()?;
+            slot.state.clear_file_policy()?;
             permission.record(&slot.state, &settings)?;
             slot.state.write(slot.state.settings_name(), &settings)?;
             return Ok(slot.clone());
@@ -500,6 +501,7 @@ impl Manager {
                     return Err(setup::error("请先停止该机器人再解绑。"));
                 }
                 let worker = bot.state.acquire_runner()?;
+                bot.state.clear_file_policy()?;
                 if bot.state.configured()? {
                     fs::remove_file(bot.state.path().join(bot.state.settings_name()))?;
                     File::open(bot.state.path())?.sync_all()?;

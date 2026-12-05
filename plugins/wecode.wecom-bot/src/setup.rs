@@ -63,7 +63,7 @@ fn choose(
     if has_owner {
         writeln!(
             output,
-            "5  已配对机器人：管理图片来源\n6  已配对机器人：管理文本文件来源"
+            "5  已配对机器人：管理图片来源\n6  已配对机器人：管理文件来源（文本、PNG）"
         )?;
     }
     let choices = if has_owner {

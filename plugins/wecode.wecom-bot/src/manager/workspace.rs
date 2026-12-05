@@ -14,7 +14,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const RECORD: &str = "owner-project.json";
+pub(super) const RECORD: &str = "owner-project.json";
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

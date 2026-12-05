@@ -124,10 +124,10 @@ def serve_tls(root):
     server.socket=ctx.wrap_socket(server.socket,server_side=True);server.fetches=0
     threading.Thread(target=server.serve_forever,daemon=True).start();return server
 
-def tile_receipt(content,request):
+def tile_receipt(content,request,expected_caption=TILE):
     chunks=[p for p in content if p.get("type")=="image_url"]
     caption=[p["text"] for p in content if p.get("type")=="text"]
-    assert len(chunks)==1 and any(TILE in t for t in caption)
+    assert len(chunks)==1 and (expected_caption is None or any(expected_caption in t for t in caption))
     assert MEDIA not in dumped(request) and TEST_KEY not in dumped(request)
     img=chunks[0]["image_url"]["url"];prefix="data:image/png;base64,";assert img.startswith(prefix)
     raw=base64.b64decode(img[len(prefix):],validate=True)

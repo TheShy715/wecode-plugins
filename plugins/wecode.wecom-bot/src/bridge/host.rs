@@ -254,7 +254,9 @@ impl Host {
                 let png = match media {
                     None => None,
                     Some(super::InputMedia::Png(bytes)) => Some(bytes),
-                    Some(super::InputMedia::TextFile(_)) => return Err(Fault::Rejected),
+                    Some(super::InputMedia::TextFile(_) | super::InputMedia::FilePng(_)) => {
+                        return Err(Fault::Rejected);
+                    }
                 };
                 self.send_a2a(api, event, context, text, png).await
             }

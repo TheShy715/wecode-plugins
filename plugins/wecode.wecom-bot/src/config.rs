@@ -177,14 +177,16 @@ impl StateDir {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error),
         };
+        Self::decode_private(&file).map(Some)
+    }
+
+    pub(crate) fn decode_private<T: DeserializeOwned>(file: &File) -> io::Result<T> {
         let mut data = Zeroizing::new(Vec::new());
         file.take(LIMIT + 1).read_to_end(&mut data)?;
         if data.len() as u64 > LIMIT {
             return Err(invalid("state record exceeded its size limit"));
         }
-        serde_json::from_slice(&data)
-            .map(Some)
-            .map_err(|_| invalid("malformed private state"))
+        serde_json::from_slice(&data).map_err(|_| invalid("malformed private state"))
     }
 
     pub(crate) fn write<T: Serialize>(&self, name: &str, value: &T) -> io::Result<()> {

@@ -215,20 +215,58 @@ fn media_setting_is_a_private_existing_owner_edit_not_a_grant() {
     assert!(bot.state.settings().unwrap().media_origins.is_empty());
     manager.save_owner_media(row, origin.clone()).unwrap();
     assert!(
-        bot.state.input_file_origins(ONE).unwrap().is_empty(),
+        bot.state.input_file_policy(ONE).unwrap().origins.is_empty(),
         "old image grant does not authorize files"
     );
+    let name = "input-file-origins-v1.json";
+    let old = serde_json::json!({"binding":ONE,"origins":origin});
+    bot.state.write(name, &old).unwrap();
+    let policy = || bot.state.input_file_policy(ONE).unwrap();
+    assert_eq!(policy().origins, origin);
+    assert!(!policy().png);
     manager.save_origins(row, origin.clone(), true).unwrap();
-    assert_eq!(bot.state.input_file_origins(ONE).unwrap(), origin);
+    assert_eq!(policy().origins, origin);
+    assert!(policy().png);
     assert!(
         bot.state
-            .input_file_origins("another-binding")
+            .input_file_policy("another-binding")
             .unwrap()
+            .origins
             .is_empty()
     );
+    assert!(!legacy.state.input_file_policy(ONE).unwrap().png);
+    // The old writer replaces the exact same permission values with its object. The
+    // existing pairing witness alone never resurrects PNG authority.
+    bot.state.write(name, &old).unwrap();
+    assert!(!policy().png);
+    manager.save_origins(row, origin.clone(), true).unwrap();
+    let project = bot
+        .state
+        .read::<serde_json::Value>(RECORD)
+        .unwrap()
+        .unwrap();
+    bot.state.write(RECORD, &project).unwrap();
+    assert!(!policy().png);
+    assert_eq!(policy().origins, origin);
+    manager.save_origins(row, origin.clone(), true).unwrap();
+    let anchor = bot.state.path().join("file-png-pairing.link");
+    let pair = bot.state.path().join(RECORD);
+    std::fs::remove_file(&anchor).unwrap();
+    std::os::unix::fs::symlink(&pair, &anchor).unwrap();
+    assert!(!policy().png);
+    std::fs::remove_file(&anchor).unwrap();
+    assert!(!policy().png);
+    bot.state
+        .write(
+            name,
+            &serde_json::json!({"binding":ONE,"origins":origin,"png":true}),
+        )
+        .unwrap();
+    assert!(bot.state.input_file_policy(ONE).is_err());
+    manager.save_origins(row, origin.clone(), true).unwrap();
     assert!(manager.save_origins(unbound, origin.clone(), true).is_err());
     manager.save_origins(row, vec![], true).unwrap();
-    assert!(bot.state.input_file_origins(ONE).unwrap().is_empty());
+    assert!(policy().origins.is_empty() && !policy().png && !anchor.exists());
     let s = bot.state.settings().unwrap();
     assert_eq!(s.media_origins, origin);
     assert_eq!(bot.state.channel_binding(&s).unwrap().as_deref(), Some(ONE));

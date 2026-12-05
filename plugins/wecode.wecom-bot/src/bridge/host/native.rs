@@ -165,7 +165,7 @@ impl OwnerChannel {
             },
             image_png: match op {
                 Operation::Send {
-                    media: Some(InputMedia::Png(bytes)),
+                    media: Some(InputMedia::Png(bytes) | InputMedia::FilePng(bytes)),
                     ..
                 } => Some(STANDARD.encode(bytes)),
                 _ => None,
@@ -195,7 +195,7 @@ impl OwnerChannel {
         let sends_image = matches!(
             op,
             Operation::Send {
-                media: Some(InputMedia::Png(_)),
+                media: Some(InputMedia::Png(_) | InputMedia::FilePng(_)),
                 ..
             }
         );

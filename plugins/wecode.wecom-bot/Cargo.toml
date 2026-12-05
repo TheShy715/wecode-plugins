@@ -1,6 +1,6 @@
 [package]
 name = "wecode-wecom-bot"
-version = "0.1.11"
+version = "0.1.12"
 edition = "2024"
 publish = false
 description = "WeCom intelligent bot channel adapter for WeCode"
@@ -35,3 +35,6 @@ tokio = { version = "1", features = ["macros", "rt", "sync", "time", "net", "sig
 tokio-tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots"] }
 url = "2"
 zeroize = { version = "1", features = ["serde"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

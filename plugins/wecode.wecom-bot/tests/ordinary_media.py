@@ -51,7 +51,9 @@ async def run(root, opts):
     kit = json.loads(subprocess.check_output([opts.launcher,"plugin-kit"], env=env))
     launcher = Path(kit["app"]).parent / "wecode"
     from ordinary_input_file import FileModel
-    model = http.server.ThreadingHTTPServer(("127.0.0.1",0), FileModel if opts.files else PictureModel)
+    from ordinary_png_file import Model as EnvelopeModel
+    old=getattr(opts,"previous_png_package",None)
+    model = http.server.ThreadingHTTPServer(("127.0.0.1",0), EnvelopeModel if old else FileModel if opts.files else PictureModel)
     model.release = threading.Event()
     model.images = []
     threading.Thread(target=model.serve_forever,daemon=True).start()
@@ -62,20 +64,30 @@ async def run(root, opts):
     started = False
     try:
         port = wire.sockets[0].getsockname()[1]
-        app,profile,_,seal,base = binary_setup(root,opts.fixture_bin,launcher,model,port,env,seed=False)
+        app,profile,host_project,seal,base = binary_setup(root,opts.fixture_bin,launcher,model,port,env,seed=False)
+        rebind=getattr(opts,"rebind_png",False)
+        if rebind: project=host_project
         tui = Tui(root,launcher,profile,env,cwd=project)
         await tui.wait("Ctrl+J")
         await open_plugins(tui)
         await tui.wait("添加机器人")
         data = root/"packages"/".wecode-managed-v1"/"data-v1"
         state, = (p for p in data.iterdir() if p.is_dir())
-        settings = state/"settings.json"
-        write(settings, dict(version=1,bot_id=BOT,secret=DUMMY,private_user=MEMBER,
-             notify_completion=True,fixture_peer=f"127.0.0.1:{port}",
-             fixture_media_peer=f"127.0.0.1:{media.server_port}",fixture_media_ca=(root/"root.pem").read_text()))
-        settings.chmod(0o600)
-        await tui.wait(label(BOT, legacy=True))
-        await choose(tui,project)
+        pair=None
+        if rebind:
+            from ordinary_media_pair import enroll
+            async def pair():
+                return await enroll(root,base,opts.wecode_web.resolve(),peer,port,media,state)
+            await pair()
+            await tui.wait("机器人 1")
+        else:
+            settings = state/"settings.json"
+            write(settings, dict(version=1,bot_id=BOT,secret=DUMMY,private_user=MEMBER,
+                 notify_completion=True,fixture_peer=f"127.0.0.1:{port}",
+                 fixture_media_peer=f"127.0.0.1:{media.server_port}",fixture_media_ca=(root/"root.pem").read_text()))
+            settings.chmod(0o600)
+            await tui.wait(label(BOT, legacy=True))
+            await choose(tui,project)
         assert accepted(root)[0][1] == str(project.resolve())
         api(base,"/api/tasks",{"instance":"local","task":"bot-management"})
         seq = 0
@@ -91,13 +103,17 @@ async def run(root, opts):
         await peer.wait(lambda:peer.active is not None,"supervised owner connection")
         async def media_setting(value, mode=5, before_apply=None):
             await tui.select("添加机器人")
-            await tui.wait("5  已配对机器人：管理图片来源" if mode==5 else "6  已配对机器人：管理文本文件来源")
+            await tui.wait("5  已配对机器人：管理图片来源" if mode==5 else ("6  已配对机器人：管理文件来源","6  已配对机器人：管理文本文件来源"))
             tui.text(str(mode))
             await tui.wait("输入新的来源")
             if before_apply is not None:
                 await before_apply()
             tui.text(value)
             await tui.wait("已结束本机设置")
+        if old:
+            from ordinary_png_file import exercise
+            facts=await exercise(tui,peer,media,model,media_setting,manage,old,app,launcher,profile,root,env,pair=pair)
+            return dict(host_app_sha256=sha(app),installed_fixture_package=seal,**facts)
         if opts.files:
             from ordinary_input_file import exercise
             facts=await exercise(tui,peer,media,model,media_setting,manage)
@@ -169,8 +185,13 @@ if __name__=="__main__":
     parser.add_argument("--launcher",default="wecode")
     parser.add_argument("--fixture-bin",type=Path,required=True)
     parser.add_argument("--files",action="store_true",help="Verify the independent UTF-8 attachment profile instead of re-running the PNG journey")
+    parser.add_argument("--previous-png-package",type=Path, help="Mounted real 0.1.11 fixture package for the PNG-file upgrade/rollback journey")
+    parser.add_argument("--rebind-png",action="store_true",help="Verify fresh and old same-owner pairing in a real installed private Web UI")
+    parser.add_argument("--wecode-web",type=Path,help="WeCode source web/ with installed Playwright devDependencies")
     args=parser.parse_args()
+    if args.rebind_png and not (args.previous_png_package and args.wecode_web and args.wecode_web.is_dir()):
+        parser.error("--rebind-png requires --previous-png-package and --wecode-web")
     args.fixture_bin=args.fixture_bin.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="wecode-ordinary-media-") as tmp:
-        result=asyncio.run(asyncio.wait_for(run(Path(tmp).resolve(),args),120))
+        result=asyncio.run(asyncio.wait_for(run(Path(tmp).resolve(),args),190 if args.rebind_png else 120))
     print(json.dumps(result,ensure_ascii=False))
