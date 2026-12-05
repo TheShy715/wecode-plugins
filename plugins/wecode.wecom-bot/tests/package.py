@@ -18,7 +18,8 @@ entry = manifest["entry"]
 assert manifest["id"] == "wecode.wecom-bot"
 assert set(manifest["host_requires"]) == {
     "background.service.v1", "a2a.tool-scope.v1", "channel.workspace.v1",
-    "channel.tool-conversation.v1", "ui.management-confirmation.v1",
+    "channel.tool-conversation.v1", "channel.operator-delivery.v1",
+    "ui.management-confirmation.v1",
 }
 expected = {entry, "plugin.json", "commands.json", "command-forms.json", "chat-tools.json",
             "management-panel.json", "local-web-setup.json", "THIRD-PARTY-NOTICES.txt"}
