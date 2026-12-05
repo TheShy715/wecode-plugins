@@ -25,6 +25,7 @@ pub use download::Origins;
 pub(crate) use input::ReceivedFile;
 pub use input::{IncomingPng, PngInput, PngParts};
 pub use upload::Delivery;
+pub(crate) use upload::DeliveryFailure;
 
 /// Local admission limits (smaller than the upstream upload ceiling).
 pub const MAX_BYTES: usize = 8 * 1024 * 1024;

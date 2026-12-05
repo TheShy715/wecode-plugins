@@ -948,7 +948,7 @@ impl Bridge {
             step,
         )
     }
-    pub(crate) fn finish_indicator(
+    pub(crate) fn finish_wire_delivery(
         &self,
         r: &Reply,
         step: &str,
@@ -982,6 +982,14 @@ impl Bridge {
     pub fn begin_delivery(&self, r: &Reply) -> Result<bool, BridgeError> {
         self.db.begin_delivery(&r.event, r.phase())
     }
+    pub(crate) fn record_unsent_export(&self, r: &Reply) -> Result<(), BridgeError> {
+        self.db.set_delivery_status(&r.event, r.phase(), "not_sent")
+    }
+
+    pub(crate) fn begin_export_notice(&self, r: &Reply) -> Result<bool, BridgeError> {
+        self.db.begin_export_notice(&r.event)
+    }
+
     /// Same durable final intent as passive completion, but only for the scope's current, unstopped original.
     pub fn begin_notification(&self, input: &Inbound, reply: &Reply) -> Result<bool, BridgeError> {
         self.claim_notification(self.key(input)?, reply, false)

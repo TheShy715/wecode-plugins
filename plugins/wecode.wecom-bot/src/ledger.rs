@@ -514,6 +514,18 @@ impl Ledger {
     pub fn begin_delivery(&self, event: &str, phase: &str) -> Result<bool> {
         Ok(self.conn()?.execute("INSERT INTO bot_delivery(event,phase,status) SELECT event,?2,'sending' FROM bot_inbox WHERE event=?1 AND NOT(action='submit' AND stop!=0 AND state='completed') ON CONFLICT(event,phase) DO NOTHING",params![event,phase])?==1)
     }
+    pub fn begin_export_notice(&self, event: &str) -> Result<bool> {
+        Ok(self.conn()?.execute(
+            "INSERT INTO bot_delivery(event,phase,status)
+             SELECT e.event,'export_notice','sending' FROM bot_inbox e
+             WHERE e.event=?1 AND e.action='file' AND e.state='control' AND e.target IS NOT NULL
+               AND EXISTS(SELECT 1 FROM bot_delivery d
+                   WHERE d.event=e.event AND d.phase='control' AND d.status='not_sent')
+             ON CONFLICT(event,phase) DO NOTHING",
+            [event],
+        )? == 1)
+    }
+
     pub fn begin_notification(&self, k: &Key, id: &str, require_passive_ack: bool) -> Result<bool> {
         // Newly supported file notifications require the original passive close
         // to have been durably acknowledged, not just attempted on the wire.
@@ -662,6 +674,39 @@ mod stage_tests {
         );
         assert_eq!(db.get("initial").unwrap().task, original.task);
         assert_eq!(db.get("initial").unwrap().state, "canceled");
+    }
+
+    #[test]
+    fn export_notice_requires_the_same_unpublished_file_and_one_claim() {
+        let dir = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+        let db = Ledger::open(&dir.path().join("events.sqlite")).unwrap();
+        let event = |name: &str| Key {
+            scope: "owner".into(),
+            event: name.into(),
+            digest: name.into(),
+            generation: "one".into(),
+        };
+        db.admit(&event("original"), Action::Submit, 0, false, false)
+            .unwrap();
+        db.save_task("original", "verified-original", State::Completed)
+            .unwrap();
+        for (name, action, media_receipt) in [
+            ("unsent", Action::Export, Some("not_sent")),
+            ("unknown", Action::Export, Some("unknown")),
+            ("rejected", Action::Export, Some("rejected")),
+            ("confirmed", Action::Export, Some("confirmed")),
+            ("unanswered", Action::Export, None),
+            ("different-kind", Action::Status, Some("not_sent")),
+        ] {
+            db.admit(&event(name), action, 0, false, false).unwrap();
+            assert!(db.begin_delivery(name, "control").unwrap());
+            if let Some(status) = media_receipt {
+                db.set_delivery_status(name, "control", status).unwrap();
+            }
+            assert_eq!(db.begin_export_notice(name).unwrap(), name == "unsent");
+            assert!(!db.begin_export_notice(name).unwrap());
+        }
+        assert!(!db.begin_export_notice("missing").unwrap());
     }
 
     #[test]

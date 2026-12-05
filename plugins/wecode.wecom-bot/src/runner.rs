@@ -215,7 +215,8 @@ pub(crate) async fn run_locked(
                             let Some(writer) = CallbackWriter::claim(&active_replies, &input.msgid) else { continue };
                             match kind {
                                 CallbackKind::Text => {
-                                    let is_control = Action::parse(&input.text) != Action::Submit;
+                                    let action = Action::parse(&input.text);
+                                    let is_control = action != Action::Submit;
                                     let worker = if is_control && control.len() < 4 {
                                         Some(&mut control)
                                     } else if !is_control && jobs.len() < MAX_CALLBACKS {
@@ -226,7 +227,10 @@ pub(crate) async fn run_locked(
                                     if let Some(worker) = worker {
                                         // Reserve in wire order before spawning async work.
                                         if target.is_current() && let Ok(ticket) = bridge.prepare(&input) {
-                                            let job = handle(bridge.clone(), input, target, ticket);
+                                            let export = (action == Action::Export && input.group.is_none()
+                                                && allowed.group.is_none() && allowed.binding.is_some())
+                                                .then(|| (state.clone(), allowed.clone()));
+                                            let job = handle(bridge.clone(), input, target, ticket, export);
                                             worker.spawn(async move { let _writer = writer; job.await });
                                         }
                                     } else if refusals.len() < 4 {
@@ -352,6 +356,18 @@ struct MediaSources {
 }
 
 impl Scope {
+    fn same_private_owner(&self, state: &StateDir) -> bool {
+        state.settings().is_ok_and(|settings| {
+            settings.bot_id == self.bot
+                && settings.private_user == self.user
+                && settings.allowed_group.is_none()
+                && self.binding.is_some()
+                && state
+                    .channel_binding(&settings)
+                    .is_ok_and(|b| b == self.binding)
+        })
+    }
+
     fn origins(&self, state: &StateDir, kind: Kind) -> io::Result<Option<MediaSources>> {
         let s = state.settings()?;
         if s.bot_id != self.bot
@@ -522,12 +538,81 @@ async fn handle(
     inbound: Inbound,
     target: ReplyTarget,
     ticket: Prepared,
+    export: Option<(StateDir, Scope)>,
 ) -> Option<Pending> {
     let reply = bridge
         .handle_prepared_live(&inbound, ticket, || target.is_current())
         .await
         .ok()?;
+    if let Some((state, scope)) = export
+        && let Some(bytes) = reply.export_bytes()
+        && reply
+            .task
+            .as_deref()
+            .and_then(crate::bridge::ordinary_task_reference)
+            .is_some()
+    {
+        let authorized = || target.is_current() && scope.same_private_owner(&state);
+        ordinary_file_export(&bridge, &target, &reply, bytes, authorized).await;
+        return None;
+    }
     settle(bridge, inbound, target, reply, None, None).await
+}
+
+/// The control receipt tracks the original media message, never the text
+/// explaining its absence. All sends still use the caller's exact callback.
+async fn ordinary_file_export(
+    bridge: &Bridge,
+    target: &ReplyTarget,
+    reply: &Reply,
+    bytes: &[u8],
+    authorized: impl Fn() -> bool,
+) {
+    use crate::media::{DeliveryFailure, Error};
+    use crate::wire::SendError;
+    if !authorized() || bridge.begin_delivery(reply).ok() != Some(true) {
+        return;
+    }
+    let delivery = match Attachment::from_host_bytes(target.scope(), Kind::File, bytes.to_vec()) {
+        Ok(item) => {
+            item.deliver_tracked(target, Delivery::Passive, &authorized)
+                .await
+        }
+        Err(error) => Err(DeliveryFailure::BeforeMessage(error)),
+    };
+    match delivery {
+        Ok(()) => {
+            let _ = bridge.finish_wire_delivery(reply, "control", Ok(()));
+        }
+        Err(DeliveryFailure::Message(error)) => {
+            // An unacknowledged actual file is unknown. Never follow it with a
+            // misleading definite result or automatically send another file.
+            let _ = bridge.finish_wire_delivery(reply, "control", Err(error));
+        }
+        Err(DeliveryFailure::BeforeMessage(error)) => {
+            // Even if remote staging was unconfirmed, no file message was sent.
+            if bridge.record_unsent_export(reply).is_err()
+                || matches!(
+                    error,
+                    Error::Scope
+                        | Error::Wire(SendError::Unknown | SendError::Offline | SendError::Stale)
+                )
+                || !authorized()
+                || bridge.begin_export_notice(reply).ok() != Some(true)
+            {
+                return;
+            }
+            let id = format!("{:x}", Sha256::digest(reply.event.as_bytes()));
+            let result = if authorized() {
+                target
+                    .stream(&id, "文件未发送。原内容仍可在 WeCode 会话中查看。", true)
+                    .await
+            } else {
+                Err(SendError::Stale)
+            };
+            let _ = bridge.finish_wire_delivery(reply, "export_notice", result);
+        }
+    }
 }
 
 async fn handle_png(
@@ -709,7 +794,7 @@ async fn settle(
                 phases = Some((0, WorkPhase::Working));
             }
             bridge
-                .finish_indicator(&admitted, "stream_open", delivery)
+                .finish_wire_delivery(&admitted, "stream_open", delivery)
                 .ok()?;
         }
     }
@@ -747,7 +832,7 @@ async fn settle(
                 let delivery = target.stream(&id, next.label(), false).await;
                 phases = delivery.is_ok().then_some((index + 1, next));
                 bridge
-                    .finish_indicator(&reply, STEPS[index + 1], delivery)
+                    .finish_wire_delivery(&reply, STEPS[index + 1], delivery)
                     .ok()?;
             }
         } else {

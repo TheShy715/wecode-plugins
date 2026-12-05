@@ -18,23 +18,48 @@ pub enum Delivery {
     Proactive,
 }
 
+/// Upload responses and the original chat's file acknowledgement are distinct.
+pub(crate) enum DeliveryFailure {
+    BeforeMessage(Error),
+    Message(SendError),
+}
+
 impl Attachment {
     /// Send only after the original host task's public artifact and participant
     /// have been authorized and a durable delivery intent reserved. Once
     /// started, no automatic chunk, finish, or message retry (even on timeout).
     pub async fn deliver(self, target: &ReplyTarget, delivery: Delivery) -> Result<(), Error> {
-        self.bytes_for(target.scope())?;
+        self.deliver_tracked(target, delivery, || true)
+            .await
+            .map_err(|error| match error {
+                DeliveryFailure::BeforeMessage(error) => error,
+                DeliveryFailure::Message(error) => error.into(),
+            })
+    }
+
+    pub(crate) async fn deliver_tracked(
+        self,
+        target: &ReplyTarget,
+        delivery: Delivery,
+        still_authorized: impl FnOnce() -> bool,
+    ) -> Result<(), DeliveryFailure> {
+        self.bytes_for(target.scope())
+            .map_err(DeliveryFailure::BeforeMessage)?;
         if !target.is_current() {
-            return Err(SendError::Stale.into());
+            return Err(DeliveryFailure::BeforeMessage(SendError::Stale.into()));
         }
         let body = self
             .upload_with(|cmd, body| target.upload_command(cmd, body))
-            .await?;
-        match delivery {
-            Delivery::Passive => target.passive(body).await?,
-            Delivery::Proactive => target.proactive(body).await?,
+            .await
+            .map_err(DeliveryFailure::BeforeMessage)?;
+        if !still_authorized() {
+            return Err(DeliveryFailure::BeforeMessage(Error::Scope));
         }
-        Ok(())
+        match delivery {
+            Delivery::Passive => target.passive(body).await,
+            Delivery::Proactive => target.proactive(body).await,
+        }
+        .map_err(DeliveryFailure::Message)
     }
     async fn upload_with<F, Fut>(&self, mut send: F) -> Result<Value, Error>
     where

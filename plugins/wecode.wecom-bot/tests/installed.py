@@ -194,7 +194,7 @@ class Synthetic:
                 a,b=await r.readexactly(2);op=a&15;n=b&127
                 assert a&128 and b&128
                 if n==126:n=struct.unpack("!H",await r.readexactly(2))[0]
-                if n==127:n=struct.unpack("!Q",await r.readexactly(8))[0]
+                elif n==127:n=struct.unpack("!Q",await r.readexactly(8))[0]
                 assert n<=1048576;mask=await r.readexactly(4);raw=await r.readexactly(n);raw=bytes(c^mask[i%4] for i,c in enumerate(raw))
                 if op==8:return
                 if op==9:await self.send(w,raw,10);continue
