@@ -275,6 +275,8 @@ if __name__ == "__main__":
     parser.add_argument("--fixture-bin", type=Path, required=True)
     parser.add_argument("--ui-probe", type=Path, help="Drive installed TUI and Chrome instead of repeating transport cases")
     parser.add_argument("--artifacts", type=Path, help="Optional directory for only the synthetic UI renders")
+    parser.add_argument("--verify-refined", action="store_true",
+                        help="Also require only the focused editor's submit hint and a secondary Close button")
     args = parser.parse_args()
     args.fixture_bin = args.fixture_bin.resolve(strict=True)
     args.launcher = args.launcher.resolve(strict=True)
