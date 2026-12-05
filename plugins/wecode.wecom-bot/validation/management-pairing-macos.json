@@ -1,0 +1,124 @@
+{
+  "scope": "W-259: only the selected pairing can start, stop, rename or unbind a WeCom bot",
+  "source": {
+    "parent": "617d70fea59df8d2ffb895908e1b5a7e12fd0bd2",
+    "commit": "dea096619f8f65d2ed05d058f65041bed00e8490",
+    "productPatchSha256": "de43de01a6f053fe40277776de8472d6ce3faddad43c81c30cffb1e4b498b28b",
+    "fullJourneyProductPatchSha256": "f8c3f18e4d06b8c050158f8fd2673a32ce4d1b6d8449e269edfbb2841278b262"
+  },
+  "platform": "Apple Silicon macOS, real installed WeCode TUI through a private tmux PTY; both account and network peer synthetic",
+  "installedHost": {
+    "source": "b9540c7779751701ef523c4280ed0f39fca0fa5f",
+    "launcherSha256": "92a8904fe7ef36270eb5c4bc998ec44ff7b49f8b28ec53f8b97406848b59c255",
+    "appSha256": "24c027654e48e6c9c0231b6b72016a34322fcd655aadc86d4aa12bc46f7a9260",
+    "tuiSha256": "456757fdd6fa4c22d29fcdd17682c916415023dcb28ba77a08cc2e395c6b95ee"
+  },
+  "author": {
+    "candidate": "0.1.12, local fixture build only",
+    "sha256": "f3ad7a624560498703be4563a47e9b7b7ccb697772eb54a3057219b731674a84",
+    "installedPackageSeal": "3e03ab4c0611c232d9aa4df03be869bacb7d7180c6d6d21284200a868a66fca1",
+    "scope": "V2 full journey, not final permission smoke",
+    "isolatedSealRecomputationSha256": "2999f51fc9b549710d5a6f53a2ebbe88998051c8343c0a974b96536b90cdaf55"
+  },
+  "ordinaryConversation": {
+    "rawSha256": "b78f308bc47d4bafbaf301bd1b1a3e6ff24a0baf1ff72a7305082167dd58ecb3",
+    "currentOwnerTools": true,
+    "originalNativeConversationOpened": true,
+    "originalWorkspaceReadViaTool": true,
+    "followUpUsedOriginalContext": true,
+    "fixedLoopbackModelRequests": 3,
+    "coldAndRepeatedReadAddedModelRequests": 0
+  },
+  "managementJourney": {
+    "rawSha256": "4df08a32eb854d805d5a0a93e712f65a0d994996481ae69c0d211d854a8ced57",
+    "unbindReturnedToManagementWithAddVisibleAndNoAutomaticRowFocus": true,
+    "unbindFrameSha256": "e91ef149d5504037a2db3bd74d160c65a7924d5b8c9cae0b57fa829cb217c885",
+    "dimensions": [
+      [
+        120,
+        36
+      ],
+      [
+        44,
+        16
+      ]
+    ],
+    "cancelPreservedConfiguredCredential": true,
+    "unbindOnlyRemovedSelectedCredential": true,
+    "fixedLoopbackModelRequests": 0,
+    "retiredActionsRefused": 4,
+    "missingSelectionRefused": true,
+    "zeroSettingsOrHistoryChangesBeforeCurrentAction": true,
+    "reselectedConnectionStartedAndStopped": true,
+    "oldStyleSameBytesReplacementRetiredReference": true,
+    "runningSocketAndDesiredPreservedBeforeAndAfterConfirmation": true,
+    "additionalConfirmationDidNotRemint": true,
+    "unrelatedCredentialUnchanged": true
+  },
+  "publicationAndMetadataControls": {
+    "rustCase": "failed_settings_publication_cannot_appear_bound_or_change_other_slot",
+    "abandonedPreparedSettingsNeverBecameVisible": true,
+    "injectedDirectorySyncErrorAfterRealRenameLeftVisibleRecordWithUnconfirmedResult": true,
+    "mediaOriginRewritePreservedSameGeneration": true,
+    "linuxFileMechanism": "Isolated ext-family filesystem: publishing a prepared fd retained its user attribute; byte-identical fresh-file replacement removed it; explicit metadata confirmation on the same open fd preserved JSON bytes. Author/host not run on Linux here."
+  },
+  "checks": {
+    "cargoFmt": true,
+    "cargoClippyAllTargets": true,
+    "cargoTestSerial": {
+      "lib": 53,
+      "bridge": 14,
+      "management": 4,
+      "media": 1
+    },
+    "serialTestLogSha256": "ee485ec91f078e2a055b90bb16d04df140699e1dac11dc8925e0684b0b3fc56d",
+    "earlierCandidateParallelWarning": "Unchanged recovery test saw local TCP WouldBlock on one parallel run (51/52 lib); not taken as proof of flakiness.",
+    "rejectedProbeAssumptions": [
+      {
+        "logSha256": "090dbfc7990c1465faa4a90442be99fedfe38f9dacc0c47e5aba9f2b72431147",
+        "reason": "Expected the old detail-only setup label after the row ceased to exist."
+      },
+      {
+        "logSha256": "fb21960dc686095cff53cd810cdce0ef307d39c06885339834131af716e22622",
+        "reason": "Inferred detail mode from an absent Tab hint, although the list correctly had no selected row. The fixture's Esc exited the panel. No product change between these attempts."
+      }
+    ]
+  },
+  "reproduce": [
+    "From plugins/wecode.wecom-bot: cargo test --locked --features fixture -- --test-threads=1",
+    "cargo clippy --locked --features fixture --all-targets -- -D warnings",
+    "cargo build --locked --release --features fixture",
+    "python3 -B tests/ordinary_owner.py --fixture-bin target/release/wecode-wecom-bot --launcher /path/to/installed/wecode",
+    "python3 -B tests/management_journey.py --fixture-bin target/release/wecode-wecom-bot --launcher /path/to/installed/wecode --out /path/to/empty/capture --check-pairing-selection",
+    "cargo test --locked --features fixture --lib config::tests::pairing_rejects_current_permissions_on_the_open_settings_descriptor",
+    "python3 -B tests/management_settings_permissions.py /path/to/installed/wecode target/release/wecode-wecom-bot"
+  ],
+  "limits": [
+    "No commercial WeCom account, credential, model, Web UI or release used.",
+    "The old writing pattern was reproduced with harmless identical synthetic settings bytes, not by replaying any old operation.",
+    "Claim only this management transition; no selected workspace or credential-rotation workflow was added.",
+    "One Bot was exercised online while the other was configured; not a new simultaneous-subscription matrix.",
+    "The private pairing marker requires a supported local filesystem with extended attributes; unsupported storage does not admit a mutation based on a missing marker.",
+    "The final installed 0640 refusal can occur at an earlier product gate; the descriptor-specific evidence is the held-fd unit test. No race reproduction."
+  ],
+  "finalDescriptorRetest": {
+    "scope": "V3 source differs from the full journey only by the actual settings descriptor permission check and its unit test",
+    "realInstalledControlRawSha256": "82f0191243869244d1e6ecee6553652ec174ba584262900a84db1a897d668b73",
+    "exactSmokeScriptSha256": "98466274d266c366e987a55569f9813b6d84061673e1245ee5c3d593ff5b6624",
+    "unitTests": {
+      "actualDescriptorPermissions": 1,
+      "manager": 12
+    },
+    "rustFmt": true,
+    "cargoClippyAllTargets": true,
+    "installedAppSha256": "24c027654e48e6c9c0231b6b72016a34322fcd655aadc86d4aa12bc46f7a9260",
+    "fixtureAuthorSha256": "225e13acb9437fe1d9db6a23172fd1dcab9a0f2cce98054abef72e597e2266a2",
+    "installedSeal": "26330c406db5538ed433baf76ad2b53d63e8a056542eedc4ebf833de5f3beb2b",
+    "ordinaryPanelDidNotOfferActionFor0640": true,
+    "originalManagedRenameRefusedOn0640": true,
+    "settingsAndNameUnchangedOnRefusal": true,
+    "0600RestoredSamePairingWithoutReconfirmation": true,
+    "ordinaryRenameSucceededAfterRestore": true,
+    "modelOrBotStarted": false
+  }
+}
