@@ -148,7 +148,7 @@ async def exercise(root, opts):
             for _ in range(100):
                 status, result = await talk(thread)
                 assert status == 200
-                if result and result["destination"] != previous:
+                if result and isinstance(result.get("destination"), str) and result["destination"] != previous:
                     return result
                 await asyncio.sleep(.1)
             raise AssertionError("No new destination for the actual paired conversation")
@@ -166,6 +166,11 @@ async def exercise(root, opts):
         await tui.wait("Verified: PRIVATE-LOCAL-UI-WITNESS")
         assert [len(peer.notices) for peer in pairs] == before == [0, 0]
         assert len(model.requests) == 3
+
+        if opts.ui_probe:
+            from ordinary_operator_ui import journey
+            return dict(app_sha256=sha(app), author_sha256=sha(opts.fixture_bin), installed_seal=seal,
+                        **(await journey(root, opts, tui, base, "Verified: " + BOT, a, b, model)))
 
         text_a, text_b = "  发给原私聊 🪶\n组合 e\u0301（保留空格）  ", "另一个机器人单独发送"
         out_a = dict(operation=str(uuid.uuid4()), destination=save_a["destination"], text=text_a)
@@ -268,6 +273,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--launcher", type=Path, required=True)
     parser.add_argument("--fixture-bin", type=Path, required=True)
+    parser.add_argument("--ui-probe", type=Path, help="Drive installed TUI and Chrome instead of repeating transport cases")
+    parser.add_argument("--artifacts", type=Path, help="Optional directory for only the synthetic UI renders")
     args = parser.parse_args()
     args.fixture_bin = args.fixture_bin.resolve(strict=True)
     args.launcher = args.launcher.resolve(strict=True)
