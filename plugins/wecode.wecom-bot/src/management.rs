@@ -28,11 +28,17 @@ pub fn run() -> Result<(), String> {
             serve(&state, io::stdin().lock(), io::stdout().lock())
                 .map_err(|_| "invalid management protocol or closed host pipe".into())
         }
-        ["--wecode-local-setup"] => {
+        [op @ ("--wecode-local-setup" | "--wecode-local-web-setup")] => {
             let path = std::env::var_os("WECODE_PLUGIN_DATA_DIR")
                 .ok_or("managed state directory was not granted")?;
             let state = StateDir::open(Path::new(&path)).map_err(|_| "本机私有配置目录不可用。")?;
-            Manager::new(state).setup().map_err(|e| {
+            let manager = Manager::new(state);
+            (if *op == "--wecode-local-web-setup" {
+                manager.setup_browser()
+            } else {
+                manager.setup()
+            })
+            .map_err(|e| {
                 e.get_ref()
                     .and_then(|cause| cause.downcast_ref::<crate::setup::Message>())
                     .map(ToString::to_string)

@@ -227,7 +227,16 @@ impl StateDir {
         if matches!(mode, crate::setup::Mode::Advanced) {
             return Self::configure_advanced(host_port, can_add);
         }
-        let (bot_id, mut secret, private_user) = crate::setup::basic(mode, can_add)?;
+        let (id, secret, owner) = crate::setup::basic(mode, can_add)?;
+        Self::paired(id, secret, owner, host_port)
+    }
+
+    pub(crate) fn paired(
+        bot_id: String,
+        mut secret: Zeroizing<String>,
+        private_user: String,
+        host_port: Option<u16>,
+    ) -> io::Result<Settings> {
         let settings = Settings {
             version: 1,
             bot_id,

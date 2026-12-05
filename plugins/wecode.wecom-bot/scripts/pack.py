@@ -55,7 +55,8 @@ def build(out):
         shutil.copyfile(binary, entry)
         entry.chmod(0o755)
         (package / "plugin.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-        for name in ("commands.json", "command-forms.json", "chat-tools.json", "management-panel.json"):
+        for name in ("commands.json", "command-forms.json", "chat-tools.json", "management-panel.json",
+                     "local-web-setup.json"):
             shutil.copyfile(resources / name, package / name)
         (package / "THIRD-PARTY-NOTICES.txt").write_text(
             RENDER_NOTICES(metadata["packages"], OWN), encoding="utf-8")

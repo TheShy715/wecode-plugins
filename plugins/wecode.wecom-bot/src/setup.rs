@@ -1,5 +1,6 @@
 //! Local-only onboarding. The QR response proves control of a bot, not the
 //! identity of the person who will message it. Bind that identity separately.
+pub(crate) mod browser;
 mod qr;
 
 use crate::{
@@ -177,6 +178,17 @@ fn owner(frame: &Value, bot: &str, generation: u64, command: &str) -> Option<Str
 }
 
 async fn pair(endpoint: Endpoint, id: &str, secret: &str) -> io::Result<String> {
+    pair_display(endpoint, id, secret, |code| {
+        eprintln!("正在等待本人配对。请用你自己的企业微信账号私聊机器人，发送下面的一次性命令；收到后会自动返回。Ctrl+C 取消。不要发送到群里或分享截图。\n{code}");
+    }).await
+}
+
+async fn pair_display(
+    endpoint: Endpoint,
+    id: &str,
+    secret: &str,
+    ready: impl FnMut(&str),
+) -> io::Result<String> {
     let mut nonce = Zeroizing::new([0_u8; 16]);
     getrandom::fill(&mut *nonce).map_err(|_| error("无法生成安全的配对码。"))?;
     let command = Zeroizing::new(format!("/pair {:032x}", u128::from_be_bytes(*nonce)));
@@ -186,11 +198,7 @@ async fn pair(endpoint: Endpoint, id: &str, secret: &str) -> io::Result<String> 
         secret,
         &command,
         Duration::from_secs(180),
-        |code| {
-            eprintln!(
-                "正在等待本人配对。请用你自己的企业微信账号私聊机器人，发送下面的一次性命令；收到后会自动返回。Ctrl+C 取消。不要发送到群里或分享截图。\n{code}"
-            );
-        },
+        ready,
     )
     .await
 }

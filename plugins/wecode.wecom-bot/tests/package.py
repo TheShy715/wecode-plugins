@@ -16,8 +16,12 @@ with archive.open("rb") as source:
 manifest = json.loads((package / "plugin.json").read_bytes())
 entry = manifest["entry"]
 assert manifest["id"] == "wecode.wecom-bot"
-assert set(manifest["host_requires"]) == {"background.service.v1", "a2a.tool-scope.v1", "channel.workspace.v1", "channel.tool-conversation.v1"}
-expected = {entry, "plugin.json", "commands.json", "command-forms.json", "chat-tools.json", "management-panel.json", "THIRD-PARTY-NOTICES.txt"}
+assert set(manifest["host_requires"]) == {
+    "background.service.v1", "a2a.tool-scope.v1", "channel.workspace.v1",
+    "channel.tool-conversation.v1", "ui.management-confirmation.v1",
+}
+expected = {entry, "plugin.json", "commands.json", "command-forms.json", "chat-tools.json",
+            "management-panel.json", "local-web-setup.json", "THIRD-PARTY-NOTICES.txt"}
 with zipfile.ZipFile(archive) as packed:
     assert len(packed.infolist()) == len(expected)
     assert set(packed.namelist()) == expected
@@ -33,7 +37,9 @@ assert panel["format"] == 1 and any(
     for command in commands
 )
 assert [action["id"] for action in panel["actions"]] == ["start", "stop", "rename", "unbind"]
-assert "tokio-tungstenite" in (package / "THIRD-PARTY-NOTICES.txt").read_text()
+assert next(a for a in panel["actions"] if a["id"] == "unbind")["confirm"].strip()
+assert json.loads((package / "local-web-setup.json").read_bytes()) == {"format": 1}
+assert "tokio-tungstenite" in (package / "THIRD-PARTY-NOTICES.txt").read_text(encoding="utf-8")
 fixture = subprocess.run(
     [str(package / entry), "serve-fixture", "--state", "/unused", "--peer", "127.0.0.1:1"],
     capture_output=True,

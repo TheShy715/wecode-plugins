@@ -1,6 +1,7 @@
 //! One supervised package, independent bot slots. The old ledger stays in
 //! place: only the old settings name is retired so an old binary fails closed
 //! instead of mistaking another bot's aggregate lease for an old start.
+mod browser_setup;
 mod lifecycle;
 mod media;
 mod panel;

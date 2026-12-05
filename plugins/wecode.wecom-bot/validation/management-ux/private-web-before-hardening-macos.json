@@ -1,0 +1,95 @@
+{
+  "browser": "158.0.8127.108",
+  "entry": "ordinary installed Web /plugins",
+  "accountAndNetwork": "loopback synthetic only",
+  "isolatedOpener": true,
+  "journeys": [
+    {
+      "mode": "cancel",
+      "managedRows": 0
+    },
+    {
+      "mode": "manual",
+      "managedRows": 1
+    },
+    {
+      "mode": "qr",
+      "managedRows": 2
+    },
+    {
+      "mode": "close",
+      "managedRows": 2
+    }
+  ],
+  "sealedSelectionControls": {
+    "stale": [
+      {
+        "status": 409,
+        "echo": false
+      },
+      {
+        "status": 409,
+        "echo": false
+      }
+    ],
+    "malformed": {
+      "status": 422,
+      "echo": true
+    },
+    "oversized": {
+      "status": 409,
+      "echo": false
+    }
+  },
+  "applicationSecretOrTicketObserved": false,
+  "privateTicketsChecked": 8,
+  "privateCookiesOrStorage": 0,
+  "externalRequests": 0,
+  "installedAppSHA256": "4583b257dca38f5053598a2a038a335ebd2cbf17354845639dcee8bfdc68a00c",
+  "fixtureAuthorSHA256": "5471b8bccf29c2644393d2bf9006a55604cc55d5053be41b5ad0c5789b66b220",
+  "fixturePackageSeal": "2006767f80c15866023ee2f18459f497f5b7954d48c40a74589c7ac6104eda1e",
+  "pairedOwners": 2,
+  "privateSettingsMode": "0600",
+  "upstreamSubscriptionAcks": 2,
+  "modelRequests": 0,
+  "applicationPostsToWeCom": 0,
+  "bootstrapFilesAfterClose": 0,
+  "hostLogOrDatabaseSecretOrTicketObserved": false,
+  "hostLogAndDatabaseFilesChecked": 14,
+  "optionalInstalledPackages": {
+    "absent": {
+      "readableList": true,
+      "localWebSetup": false,
+      "routeStatus": 404,
+      "launched": false
+    },
+    "unknown": {
+      "readableList": true,
+      "localWebSetup": false,
+      "routeStatus": 404,
+      "launched": false
+    },
+    "long": {
+      "readableList": true,
+      "localWebSetup": true,
+      "routeStatus": 204,
+      "launched": true,
+      "versionBytes": 3000,
+      "postBytes": 3141,
+      "routeErrors": {
+        "wrong_type": {
+          "status": 422,
+          "echoedInput": true
+        },
+        "over_limit": {
+          "status": 409,
+          "echoedInput": false
+        }
+      }
+    }
+  },
+  "installedVersion": "dev-b882311cc8114807",
+  "scope": "M3 Pro, installed WeCode, fixture-feature native plugin, isolated Chrome; synthetic QR and WebSocket only. Before the compact-request/static-error follow-up. No commercial credential, binding, message or model.",
+  "observedDefect": "HTTP 422 on an invalid revision returned submitted text; over-limit body reached selection validation. Product detail fixed after this snapshot; final installed retest recorded separately.",
+  "privateScreen": "private-setup-choices.png"
+}

@@ -133,7 +133,10 @@ fn client() -> io::Result<Client> {
         .map_err(|_| error("无法初始化企微扫码连接。"))
 }
 
-fn write_png(qr: &qrcode::QrCode, output: impl io::Write) -> Result<(), png::EncodingError> {
+pub(super) fn write_png(
+    qr: &qrcode::QrCode,
+    output: impl io::Write,
+) -> Result<(), png::EncodingError> {
     const QUIET: usize = 4;
     const SCALE: usize = 8;
     let modules = qr.width();
@@ -203,14 +206,28 @@ fn show_qr(url: &Url) -> io::Result<Option<tempfile::NamedTempFile>> {
 }
 
 pub(super) async fn acquire() -> io::Result<(String, Zeroizing<String>)> {
-    let client = client()?;
-    let origin = Url::parse(AUTH_ORIGIN).expect("fixed origin");
-    // Keep Preview's private file until scan completes; always unlink on exit.
     let mut picture = None;
-    let result = fetch(&client, &origin, Duration::from_secs(3), |url| {
+    acquire_display(|url| {
         picture = show_qr(url)?;
         Ok(())
-    });
+    })
+    .await
+}
+
+#[cfg(feature = "fixture")]
+pub(super) async fn acquire_fixture(
+    origin: Url,
+    display: impl FnOnce(&Url) -> io::Result<()>,
+) -> io::Result<(String, Zeroizing<String>)> {
+    fetch(&client()?, &origin, Duration::from_millis(100), display).await
+}
+
+pub(super) async fn acquire_display(
+    display: impl FnOnce(&Url) -> io::Result<()>,
+) -> io::Result<(String, Zeroizing<String>)> {
+    let client = client()?;
+    let origin = Url::parse(AUTH_ORIGIN).expect("fixed origin");
+    let result = fetch(&client, &origin, Duration::from_secs(3), display);
     tokio::time::timeout(Duration::from_secs(300), result)
         .await
         .map_err(|_| error("等待扫码超时，请重新设置或选择手填。"))?
