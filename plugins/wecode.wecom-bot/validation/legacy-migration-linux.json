@@ -59,5 +59,38 @@
     "python3 -B plugins/wecode.wecom-bot/tests/legacy_migration.py /path/to/old-bot /path/to/candidate-bot"
   ],
   "existingInstalledHostEvidence": "multibot-macos.json covers distinct concurrent bots, failed authorization of one while the other remains live, independent stop/unbind, actual installed TUI closure and last-slot automatic host exit. It does not test historic SQLite migration.",
-  "limits": "Not release authentication, native Windows private storage, or a live enterprise workspace. The two synthetic current supervisors exercise overlapping old/new hosts' public background contract, not the host upgrade algorithm."
+  "limits": "Not release authentication, native Windows private storage, or a live enterprise workspace. The two synthetic current supervisors exercise overlapping old/new hosts' public background contract, not the host upgrade algorithm.",
+  "finalIntegrationCheck": {
+    "candidateCommit": "905c3c08121dc0a6eb8f721ab1692c74d82529a0",
+    "testScriptSha256": "2a3adad399c0d64f16be5a8389daaf44460577f53f4f1da4d3a278f83fa9f864",
+    "command": "python3 -B tests/legacy_migration.py <cached 0.1.2> <905c3c0 release --features fixture>",
+    "oldBinarySha256": "1f0f758b3962955f2b0a44bc9dac53e443a0c16292afcc7c011bdb40c1c0c751",
+    "candidateBinarySha256": "dfd5ca4ad0b047f9706da59313d4bbe4c069c75cdc1d48c77358e7892005b90a",
+    "oldVersion": "0.1.2",
+    "candidateVersion": "0.1.10",
+    "oldCommit": "b79b150bbe555aab8c7f88cb3cc639b338b59e43",
+    "originalDatabaseBytes": 40960,
+    "originalDatabaseSha256": "a6b020d483477d2a29d06f1eb2b3602dde42eeb31b07558026bacc6a6c75944e",
+    "migratedDatabaseSha256BeforeStart": "a6b020d483477d2a29d06f1eb2b3602dde42eeb31b07558026bacc6a6c75944e",
+    "originalEventKey": "wb-event-46e7a90d97d71e6ec985985fbdbcea8fa8f60cb24d0442760c28061c2f05da95",
+    "originalTask": "opaque-task-73",
+    "rowsPreservedBeforeAndAfterReplay": {
+      "bot_scopes": 1,
+      "bot_inbox": 1,
+      "bot_delivery": 1,
+      "bot_authorities": 1
+    },
+    "originalSessionAndTaskVisibleAfterMigration": true,
+    "settingsPreserved": true,
+    "liveOldRunnerPreventedMigration": true,
+    "rollbackStartRefusal": "setup_required",
+    "contenderReconciliations": 2,
+    "revisionSurvivedHandoff": true,
+    "positiveStatusReply": true,
+    "websocketSubscriptions": 3,
+    "originalHostSubmissions": 1,
+    "duplicateHostSubmissions": 0,
+    "duplicateFinalDeliveries": 0,
+    "finalStopReleasedLease": true
+  }
 }
