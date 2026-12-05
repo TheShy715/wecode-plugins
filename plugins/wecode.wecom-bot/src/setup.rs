@@ -34,6 +34,7 @@ pub(crate) enum Mode {
     Advanced,
     ExistingProject,
     OwnerMedia,
+    OwnerFiles,
 }
 
 pub(crate) fn select(has_existing: bool, has_owner: bool) -> io::Result<Mode> {
@@ -59,10 +60,13 @@ fn choose(
         writeln!(output, "4  已配对机器人：查看或启用工作区（不用重新扫码）")?;
     }
     if has_owner {
-        writeln!(output, "5  已配对机器人：管理图片来源")?;
+        writeln!(
+            output,
+            "5  已配对机器人：管理图片来源\n6  已配对机器人：管理文本文件来源"
+        )?;
     }
     let choices = if has_owner {
-        "1/2/3/4/5"
+        "1/2/3/4/5/6"
     } else if has_existing {
         "1/2/3/4"
     } else {
@@ -82,6 +86,7 @@ fn choose(
             "3" | "３" => return Ok(Mode::Advanced),
             "4" | "４" if has_existing => return Ok(Mode::ExistingProject),
             "5" | "５" if has_owner => return Ok(Mode::OwnerMedia),
+            "6" | "６" if has_owner => return Ok(Mode::OwnerFiles),
             _ => writeln!(output, "只输入一个数字：{choices}。")?,
         }
     }
@@ -108,7 +113,7 @@ pub(crate) fn basic(
     let supplied = match mode {
         Mode::Scan => None,
         Mode::Manual => Some(manual()?),
-        Mode::Advanced | Mode::ExistingProject | Mode::OwnerMedia => {
+        Mode::Advanced | Mode::ExistingProject | Mode::OwnerMedia | Mode::OwnerFiles => {
             return Err(error("无效的基本配置模式。"));
         }
     };

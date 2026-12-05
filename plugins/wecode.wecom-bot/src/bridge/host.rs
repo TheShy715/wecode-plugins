@@ -40,6 +40,9 @@ pub(super) enum Fault {
     ModelRefusesImages,
     InvalidImage,
     ImageUpgradeNeeded,
+    FileUpgradeNeeded,
+    InvalidFile,
+    FileQuota,
     Uncertain,
 }
 async fn json_body(mut r: Response, max: usize) -> Result<Value, BridgeError> {
@@ -240,14 +243,21 @@ impl Host {
         event: &str,
         context: &str,
         text: &str,
-        png: Option<&[u8]>,
+        media: Option<super::InputMedia<'_>>,
     ) -> Result<Task, Fault> {
         match route {
             Route::Ordinary(channel) => channel
-                .send(self, context, event, text, png)
+                .send(self, context, event, text, media)
                 .await
                 .map(native::NativeTask::stored),
-            Route::A2a(api) => self.send_a2a(api, event, context, text, png).await,
+            Route::A2a(api) => {
+                let png = match media {
+                    None => None,
+                    Some(super::InputMedia::Png(bytes)) => Some(bytes),
+                    Some(super::InputMedia::TextFile(_)) => return Err(Fault::Rejected),
+                };
+                self.send_a2a(api, event, context, text, png).await
+            }
         }
     }
 

@@ -1,6 +1,7 @@
 //! UI transport for an owner-bound ordinary WeCode conversation. This is not
 //! negotiated through the public A2A card and never falls back to A2A.
 use super::{Fault, Host, Task};
+use crate::bridge::InputMedia;
 use crate::bridge::{BridgeError, PROCESSING, State, WorkPhase, valid_id};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use reqwest::Response;
@@ -80,10 +81,16 @@ impl OwnerChannel {
         context: &str,
         message: &str,
         text: &str,
-        png: Option<&[u8]>,
+        media: Option<InputMedia<'_>>,
     ) -> Result<NativeTask, Fault> {
-        self.call(host, context, message, Operation::Send { text, png }, None)
-            .await
+        self.call(
+            host,
+            context,
+            message,
+            Operation::Send { text, media },
+            None,
+        )
+        .await
     }
 
     pub(super) async fn inspect(
@@ -129,7 +136,20 @@ impl OwnerChannel {
                 _ => None,
             },
             image_png: match op {
-                Operation::Send { png, .. } => png.map(|bytes| STANDARD.encode(bytes)),
+                Operation::Send {
+                    media: Some(InputMedia::Png(bytes)),
+                    ..
+                } => Some(STANDARD.encode(bytes)),
+                _ => None,
+            },
+            file: match op {
+                Operation::Send {
+                    media: Some(InputMedia::TextFile(bytes)),
+                    ..
+                } => Some(File {
+                    media_type: "text/plain",
+                    data: STANDARD.encode(bytes),
+                }),
                 _ => None,
             },
         };
@@ -143,18 +163,39 @@ impl OwnerChannel {
             .map_err(|_| Fault::Uncertain)?;
         let status = response.status();
         let bytes = read_bytes(response).await?;
-        let sends_image = matches!(op, Operation::Send { png: Some(_), .. });
+        let sends_image = matches!(
+            op,
+            Operation::Send {
+                media: Some(InputMedia::Png(_)),
+                ..
+            }
+        );
+        let sends_file = matches!(
+            op,
+            Operation::Send {
+                media: Some(InputMedia::TextFile(_)),
+                ..
+            }
+        );
         // A previous host rejects unknown JSON fields in the extractor, before
         // admission. Don't turn an arbitrary 422 or transport error into that
         // conclusion and don't retry on A2A (the owner conversation is private).
-        if sends_image
+        if (sends_image || sends_file)
             && status == reqwest::StatusCode::UNPROCESSABLE_ENTITY
             && std::str::from_utf8(&bytes).is_ok_and(|msg| {
                 msg.starts_with("Failed to deserialize the JSON body into the target type:")
-                    && msg.contains("unknown field `imagePng`")
+                    && msg.contains(if sends_file {
+                        "unknown field `file`"
+                    } else {
+                        "unknown field `imagePng`"
+                    })
             })
         {
-            return Err(Fault::ImageUpgradeNeeded);
+            return Err(if sends_file {
+                Fault::FileUpgradeNeeded
+            } else {
+                Fault::ImageUpgradeNeeded
+            });
         }
         let body: Value = serde_json::from_slice(&bytes).map_err(|_| Fault::Uncertain)?;
         if !status.is_success() {
@@ -171,6 +212,12 @@ impl OwnerChannel {
                 && body["code"] == "conversation_busy"
             {
                 Fault::ConversationBusy
+            } else if rejected && sends_file && status.is_client_error() {
+                match body["code"].as_str() {
+                    Some("invalid_file") => Fault::InvalidFile,
+                    Some("file_quota") => Fault::FileQuota,
+                    _ => Fault::Rejected,
+                }
             } else if rejected && sends_image && status.is_client_error() {
                 match body["code"].as_str() {
                     Some("image_not_supported") => Fault::ModelRefusesImages,
@@ -202,7 +249,7 @@ fn canonical_uuid(value: &str) -> bool {
 enum Operation<'a> {
     Send {
         text: &'a str,
-        png: Option<&'a [u8]>,
+        media: Option<InputMedia<'a>>,
     },
     Get,
     Stop,
@@ -228,6 +275,14 @@ struct Envelope<'a> {
     text: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     image_png: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    file: Option<File>,
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct File {
+    media_type: &'static str,
+    data: String,
 }
 
 #[derive(Deserialize)]
@@ -442,7 +497,15 @@ mod tests {
         ));
         assert!(matches!(send().await, Err(Fault::ModelUnavailable)));
         assert!(matches!(send().await, Err(Fault::Uncertain)));
-        let image = || channel.send(&host, "conversation", "delivery", "", Some(b"PNG"));
+        let image = || {
+            channel.send(
+                &host,
+                "conversation",
+                "delivery",
+                "",
+                Some(InputMedia::Png(b"PNG")),
+            )
+        };
         assert_eq!(
             image().await.ok().unwrap().receipt.work_phase,
             Some(WorkPhase::Model)
@@ -464,6 +527,7 @@ mod tests {
             workspace_binding: "a9ceae84-b7c9-49ab-9d37-cf17ceb90932",
             text: Some("current directory"),
             image_png: None,
+            file: None,
         };
         let complete = json!({"source":"bot-a","context":"chat-a","message":"delivery-a",
             "threadId":"ordinary-thread","runId":"ordinary-run","status":"completed","text":"result"});

@@ -44,7 +44,7 @@ impl Drop for Turn {
     }
 }
 pub struct Prepared {
-    pub(super) png: bool,
+    pub(super) media: bool,
     pub(super) key: Key,
     pub(super) fence: i64,
     pub(super) ready: Option<Admission>,

@@ -23,11 +23,11 @@ pub(super) fn validate(png: &[u8], approved: &[u8; 32]) -> Result<(), BridgeErro
     }
     Ok(())
 }
-pub(super) fn bind(k: &mut Key, approved: &[u8; 32]) {
+pub(super) fn bind(domain: &str, k: &mut Key, approved: &[u8; 32]) {
     use std::fmt::Write;
     let mut hex = String::with_capacity(64);
     for b in approved {
         write!(hex, "{b:02x}").expect("string write")
     }
-    k.digest = hash("png", &[&k.digest, &hex]);
+    k.digest = hash(domain, &[&k.digest, &hex]);
 }

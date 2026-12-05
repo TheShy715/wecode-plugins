@@ -214,6 +214,21 @@ fn media_setting_is_a_private_existing_owner_edit_not_a_grant() {
     );
     assert!(bot.state.settings().unwrap().media_origins.is_empty());
     manager.save_owner_media(row, origin.clone()).unwrap();
+    assert!(
+        bot.state.input_file_origins(ONE).unwrap().is_empty(),
+        "old image grant does not authorize files"
+    );
+    manager.save_origins(row, origin.clone(), true).unwrap();
+    assert_eq!(bot.state.input_file_origins(ONE).unwrap(), origin);
+    assert!(
+        bot.state
+            .input_file_origins("another-binding")
+            .unwrap()
+            .is_empty()
+    );
+    assert!(manager.save_origins(unbound, origin.clone(), true).is_err());
+    manager.save_origins(row, vec![], true).unwrap();
+    assert!(bot.state.input_file_origins(ONE).unwrap().is_empty());
     let s = bot.state.settings().unwrap();
     assert_eq!(s.media_origins, origin);
     assert_eq!(bot.state.channel_binding(&s).unwrap().as_deref(), Some(ONE));

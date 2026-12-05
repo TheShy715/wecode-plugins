@@ -50,7 +50,8 @@ async def run(root, opts):
     env.update(HOME=str(home), TERM="xterm-256color", PYTHONDONTWRITEBYTECODE="1")
     kit = json.loads(subprocess.check_output([opts.launcher,"plugin-kit"], env=env))
     launcher = Path(kit["app"]).parent / "wecode"
-    model = http.server.ThreadingHTTPServer(("127.0.0.1",0), PictureModel)
+    from ordinary_input_file import FileModel
+    model = http.server.ThreadingHTTPServer(("127.0.0.1",0), FileModel if opts.files else PictureModel)
     model.release = threading.Event()
     model.images = []
     threading.Thread(target=model.serve_forever,daemon=True).start()
@@ -88,13 +89,19 @@ async def run(root, opts):
         started = True
         assert manage("start")["start_requested"]
         await peer.wait(lambda:peer.active is not None,"supervised owner connection")
-        async def media_setting(value):
+        async def media_setting(value, mode=5, before_apply=None):
             await tui.select("添加机器人")
-            await tui.wait("5  已配对机器人：管理图片来源")
-            tui.text("5")
+            await tui.wait("5  已配对机器人：管理图片来源" if mode==5 else "6  已配对机器人：管理文本文件来源")
+            tui.text(str(mode))
             await tui.wait("输入新的来源")
+            if before_apply is not None:
+                await before_apply()
             tui.text(value)
             await tui.wait("已结束本机设置")
+        if opts.files:
+            from ordinary_input_file import exercise
+            facts=await exercise(tui,peer,media,model,media_setting,manage)
+            return dict(host_app_sha256=sha(app),installed_fixture_package=seal,**facts)
         await peer.emit("unapproved",TILE,image=True)
         assert "图片未下载" in (await peer.result("unapproved"))["stream"]["content"]
         assert media.fetches==0 and not model.images
@@ -161,6 +168,7 @@ if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--launcher",default="wecode")
     parser.add_argument("--fixture-bin",type=Path,required=True)
+    parser.add_argument("--files",action="store_true",help="Verify the independent UTF-8 attachment profile instead of re-running the PNG journey")
     args=parser.parse_args()
     args.fixture_bin=args.fixture_bin.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="wecode-ordinary-media-") as tmp:

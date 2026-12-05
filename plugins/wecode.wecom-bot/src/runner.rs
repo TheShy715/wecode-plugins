@@ -3,7 +3,7 @@
 use crate::{
     bridge::{Action, Bridge, GroupGrant, Inbound, Policy, Prepared, Reply, State, WorkPhase},
     config::{Phase, StateDir},
-    media::{Attachment, Delivery, IncomingPng, Kind, Origins},
+    media::{Attachment, Delivery, IncomingPng, Kind, MediaRef, Origins},
     notifications::Notifications,
     reply::{ReplyTarget, STREAM_BYTES},
     wire::{self, Endpoint, Event, Status, Wire},
@@ -208,7 +208,7 @@ pub(crate) async fn run_locked(
                                     // The local owner can allow or revoke an exact origin while
                                     // online. Consult only after authenticating the callback and
                                     // before any DNS resolution, download or model dispatch.
-                                    let origins = match allowed.media_origins(&state) {
+                                    let origins = match allowed.origins(&state,Kind::Image) {
                                         Ok(Some(origins)) => origins,
                                         _ => {
                                             if refusals.len() < 4 {
@@ -225,7 +225,18 @@ pub(crate) async fn run_locked(
                                         jobs.spawn(async move { let _writer = writer; job.await });
                                     }
                                 }
-                                CallbackKind::Png(_) if refusals.len() < 4 => {
+                                CallbackKind::File(file) if jobs.len()<MAX_CALLBACKS => {
+                                    if !target.is_current(){continue;}
+                                    let Ok(Some(origins))=allowed.origins(&state,Kind::File) else {
+                                        if refusals.len()<4{queue_refusal(&mut refusals,&bridge,input,target,false,"文件来源未获允许，未下载或提交。请在本机 /plugins 的机器人设置中允许文本文件来源，再重新发送。");}
+                                        continue;
+                                    };
+                                    if let Ok(ticket)=bridge.prepare_media(&input) {
+                                        let job=handle_file(bridge.clone(),input,target,ticket,*file,FileAccess{state:state.clone(),scope:allowed.clone(),origins});
+                                        jobs.spawn(async move {let _writer=writer;job.await});
+                                    }
+                                }
+                                CallbackKind::File(_) | CallbackKind::Png(_) if refusals.len() < 4 => {
                                     queue_refusal(&mut refusals, &bridge, input, target, false, BUSY);
                                 }
                                 CallbackKind::Unsupported(reason) if refusals.len() < 4 => {
@@ -278,6 +289,7 @@ impl Drop for StopOnDrop {
 
 const BUSY: &str = "机器人当前队列已满，本条没有提交，请稍后再试。";
 
+#[derive(Clone)]
 struct Scope {
     bot: String,
     user: String,
@@ -288,6 +300,7 @@ struct Scope {
 enum CallbackKind {
     Text,
     Png(Box<IncomingPng>),
+    File(Box<MediaRef>),
     Unsupported(&'static str),
 }
 
@@ -298,17 +311,26 @@ struct Callback {
 }
 
 impl Scope {
-    fn media_origins(&self, state: &StateDir) -> io::Result<Option<Origins>> {
+    fn origins(&self, state: &StateDir, kind: Kind) -> io::Result<Option<Origins>> {
         let s = state.settings()?;
         if s.bot_id != self.bot
             || s.private_user != self.user
             || s.allowed_group != self.group
             || state.channel_binding(&s)? != self.binding
-            || s.media_origins.is_empty()
         {
             return Ok(None);
         }
-        let origins = Origins::approved(&s.media_origins)
+        let values = match kind {
+            Kind::Image => s.media_origins.clone(),
+            Kind::File => match self.binding.as_deref() {
+                Some(binding) if self.group.is_none() => state.input_file_origins(binding)?,
+                _ => return Ok(None),
+            },
+        };
+        if values.is_empty() {
+            return Ok(None);
+        }
+        let origins = Origins::approved(&values)
             .map_err(|_| io::Error::other("invalid local media origins"))?;
         #[cfg(feature = "fixture")]
         let origins = match (s.fixture_media_peer, s.fixture_media_ca.as_deref()) {
@@ -372,6 +394,18 @@ impl Scope {
                         String::new(),
                     ),
                 }
+            }
+            "file" if self.binding.is_some() && group.is_none() && self.group.is_none() => {
+                let f = MediaRef::from_message(target.scope(), body, std::time::Instant::now())
+                    .ok()
+                    .and_then(|mut refs| refs.pop());
+                (
+                    f.map_or(
+                        CallbackKind::Unsupported("文件信息不完整，没有下载或提交。"),
+                        |f| CallbackKind::File(Box::new(f)),
+                    ),
+                    String::new(),
+                )
             }
             "file" => (
                 CallbackKind::Unsupported(
@@ -494,7 +528,71 @@ async fn handle_png(
         }
         Err(_) => return None,
     };
-    settle(bridge, inbound, target, reply, Some(*digest)).await
+    settle(bridge, inbound, target, reply, Some(("png", *digest))).await
+}
+
+struct FileAccess {
+    scope: Scope,
+    state: StateDir,
+    origins: Origins,
+}
+async fn handle_file(
+    bridge: Arc<Bridge>,
+    inbound: Inbound,
+    target: ReplyTarget,
+    ticket: Prepared,
+    file: MediaRef,
+    access: FileAccess,
+) -> Option<(Inbound, ReplyTarget, Reply)> {
+    let origin = file.origin();
+    if !target.is_current() {
+        return None;
+    }
+    let Ok(original) = file.fetch_text(target.scope(), &access.origins).await else {
+        drop(ticket);
+        refuse_png(
+            bridge,
+            inbound,
+            target,
+            "未读取这个文件。请发送 64 KiB 以内的 UTF-8 文本，并确认已允许文件来源。",
+        )
+        .await;
+        return None;
+    };
+    let bytes = original.bytes_for(target.scope()).ok()?;
+    let digest = original.sha256();
+    let current = || {
+        target.is_current()
+            && access
+                .scope
+                .origins(&access.state, Kind::File)
+                .is_ok_and(|opt| opt.is_some_and(|o| o.includes(&origin)))
+    };
+    let reply = match bridge
+        .handle_file_prepared_live(&inbound, ticket, bytes, digest, current)
+        .await
+    {
+        Ok(r) => r,
+        Err(crate::bridge::BridgeError::Denied) if target.is_current() => {
+            refuse_png(
+                bridge,
+                inbound,
+                target,
+                "此文件已不在当前允许的来源范围，没有提交。",
+            )
+            .await;
+            return None;
+        }
+        Err(_) => return None,
+    };
+    settle(
+        bridge,
+        inbound,
+        target,
+        reply,
+        Some(("file:text/plain", *digest)),
+    )
+    .await
 }
 
 async fn settle(
@@ -502,7 +600,7 @@ async fn settle(
     inbound: Inbound,
     target: ReplyTarget,
     mut reply: Reply,
-    image_sha: Option<[u8; 32]>,
+    media_sha: Option<(&'static str, [u8; 32])>,
 ) -> Option<(Inbound, ReplyTarget, Reply)> {
     // A redelivery is a read of the original task, not a second reply target.
     // In particular it must not close an active stream on a different req_id.
@@ -514,8 +612,8 @@ async fn settle(
     let until = Instant::now() + REPLY_WAIT;
     let watch = admitted.is_running_submission();
     let observe = || async {
-        if let Some(sha) = &image_sha {
-            bridge.observe_png(&inbound, sha).await
+        if let Some((domain, sha)) = &media_sha {
+            bridge.observe_media(&inbound, domain, sha).await
         } else {
             bridge.observe(&inbound).await
         }
@@ -616,7 +714,7 @@ async fn settle(
     let _ = bridge.finish_delivery(&reply, confirmed);
     // Picture observations use their own original-data identity; for long
     // images the authorized sender can query /status, not a text-only watch.
-    (watch && image_sha.is_none() && confirmed && reply.state == State::Working)
+    (watch && media_sha.is_none() && confirmed && reply.state == State::Working)
         .then_some((inbound, target, admitted))
 }
 

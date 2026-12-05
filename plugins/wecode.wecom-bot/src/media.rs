@@ -94,6 +94,28 @@ pub struct MediaRef {
     received: Instant,
 }
 impl MediaRef {
+    pub(crate) fn origin(&self) -> String {
+        self.url.origin().ascii_serialization()
+    }
+
+    /// File input for the ordinary conversation. The existing type check and
+    /// decryptor preserve the original bytes, and the download has a tighter cap.
+    pub(crate) async fn fetch_text(
+        self,
+        scope: &MessageScope,
+        origins: &Origins,
+    ) -> Result<Attachment, Error> {
+        const MAX_TEXT: usize = 64 * 1024;
+        if self.kind != Kind::File {
+            return Err(Error::Unsupported);
+        }
+        let fetched = self.download(scope, origins, MAX_TEXT).await?;
+        let bytes = download::decrypt(fetched, &self.key)?;
+        if bytes.len() > MAX_TEXT {
+            return Err(Error::Limit);
+        }
+        Attachment::from_host_bytes(scope, Kind::File, bytes)
+    }
     /// Only call on the original body of an authenticated, ACL-admitted
     /// aibot_msg_callback. Ignore URL-shaped text, quote, and response_url.
     pub fn from_message(

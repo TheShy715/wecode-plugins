@@ -6,6 +6,20 @@ pub(crate) fn ordinary_task_reference(id: &str) -> Option<(&str, &str)> {
     host::NativeReference::parse(id).map(|reference| (reference.thread, reference.run))
 }
 mod png;
+#[derive(Clone, Copy)]
+pub(crate) enum InputMedia<'a> {
+    Png(&'a [u8]),
+    TextFile(&'a [u8]),
+}
+impl InputMedia<'_> {
+    fn domain(self) -> &'static str {
+        match self {
+            Self::Png(_) => "png",
+            Self::TextFile(_) => "file:text/plain",
+        }
+    }
+}
+
 use crate::ledger::{Admission, Ledger, Row};
 pub use admission::Prepared;
 use host::{Fault, Host, Task};
@@ -269,8 +283,8 @@ impl Bridge {
     fn key(&self, v: &Inbound) -> Result<Key, BridgeError> {
         self.key_for(v, false)
     }
-    fn key_for(&self, v: &Inbound, png: bool) -> Result<Key, BridgeError> {
-        if v.text.len() > MAX_TEXT || (!png && v.text.trim().is_empty()) {
+    fn key_for(&self, v: &Inbound, media: bool) -> Result<Key, BridgeError> {
+        if v.text.len() > MAX_TEXT || (!media && v.text.trim().is_empty()) {
             return Err(BridgeError::Invalid);
         }
         self.bound_key(v, Some(&v.text))
@@ -322,18 +336,21 @@ impl Bridge {
         self.prepare_body(v, false)
     }
     /// Pin ordering and original authorized scope *before* bounded authenticated media download.
-    pub fn prepare_png(&self, v: &Inbound) -> Result<Prepared, BridgeError> {
+    pub(crate) fn prepare_media(&self, v: &Inbound) -> Result<Prepared, BridgeError> {
         self.prepare_body(v, true)
     }
-    fn prepare_body(&self, v: &Inbound, png: bool) -> Result<Prepared, BridgeError> {
-        let k = self.key_for(v, png)?;
-        let act = if png {
+    pub fn prepare_png(&self, v: &Inbound) -> Result<Prepared, BridgeError> {
+        self.prepare_media(v)
+    }
+    fn prepare_body(&self, v: &Inbound, media: bool) -> Result<Prepared, BridgeError> {
+        let k = self.key_for(v, media)?;
+        let act = if media {
             Action::Submit
         } else {
             Action::parse(&v.text)
         };
         let fence = self.db.fence(&k.scope)?;
-        let mut ready = if png {
+        let mut ready = if media {
             None
         } else {
             self.db.original(&k)?.map(Admission::Original)
@@ -358,7 +375,7 @@ impl Bridge {
             }
         }
         Ok(Prepared {
-            png,
+            media,
             key: k,
             fence,
             ready,
@@ -398,14 +415,45 @@ impl Bridge {
             return Err(BridgeError::Denied);
         }
         png::validate(bytes, digest)?;
-        self.execute(v, ticket, Some((bytes, digest)), still_current)
-            .await
+        self.execute(
+            v,
+            ticket,
+            Some((InputMedia::Png(bytes), digest)),
+            still_current,
+        )
+        .await
+    }
+    pub(crate) async fn handle_file_prepared_live(
+        &self,
+        v: &Inbound,
+        ticket: Prepared,
+        bytes: &[u8],
+        digest: &[u8; 32],
+        still_current: impl Fn() -> bool,
+    ) -> Result<Reply, BridgeError> {
+        if v.group.is_some() || self.host.native.is_none() || !still_current() {
+            return Err(BridgeError::Denied);
+        }
+        if bytes.is_empty()
+            || bytes.len() > 64 * 1024
+            || std::str::from_utf8(bytes).is_err()
+            || <[u8; 32]>::from(sha2::Sha256::digest(bytes)) != *digest
+        {
+            return Err(BridgeError::Invalid);
+        }
+        self.execute(
+            v,
+            ticket,
+            Some((InputMedia::TextFile(bytes), digest)),
+            still_current,
+        )
+        .await
     }
     async fn execute(
         &self,
         v: &Inbound,
         mut ticket: Prepared,
-        image: Option<(&[u8], &[u8; 32])>,
+        image: Option<(InputMedia<'_>, &[u8; 32])>,
         still_current: impl Fn() -> bool,
     ) -> Result<Reply, BridgeError> {
         let mut k = self.key_for(v, image.is_some())?;
@@ -414,7 +462,7 @@ impl Bridge {
         } else {
             Action::parse(&v.text)
         };
-        if image.is_some() != ticket.png {
+        if image.is_some() != ticket.media {
             return Err(BridgeError::Conflict);
         }
         if k.scope != ticket.key.scope
@@ -424,8 +472,8 @@ impl Bridge {
         {
             return Err(BridgeError::Conflict);
         }
-        if let Some((_, digest)) = image {
-            png::bind(&mut k, digest)
+        if let Some((media, digest)) = image {
+            png::bind(media.domain(), &mut k, digest)
         }
         let fence = ticket.fence;
         if let Some(ready) = ticket.ready.take() {
@@ -504,6 +552,15 @@ impl Bridge {
                                     &row.event,
                                     "image_upgrade_needed",
                                 )?,
+                                Fault::InvalidFile => self
+                                    .db
+                                    .rejected_before_admission(&row.event, "invalid_file")?,
+                                Fault::FileQuota => self
+                                    .db
+                                    .rejected_before_admission(&row.event, "file_quota")?,
+                                Fault::FileUpgradeNeeded => self
+                                    .db
+                                    .rejected_before_admission(&row.event, "file_upgrade_needed")?,
                                 Fault::Rejected | Fault::Uncertain => self
                                     .db
                                     .lost_send(&row.event, matches!(err, Fault::Rejected))?,
@@ -539,8 +596,16 @@ impl Bridge {
         self.read(row, true).await
     }
     pub async fn observe_png(&self, v: &Inbound, digest: &[u8; 32]) -> Result<Reply, BridgeError> {
+        self.observe_media(v, "png", digest).await
+    }
+    pub(crate) async fn observe_media(
+        &self,
+        v: &Inbound,
+        domain: &'static str,
+        digest: &[u8; 32],
+    ) -> Result<Reply, BridgeError> {
         let mut k = self.key_for(v, true)?;
-        png::bind(&mut k, digest);
+        png::bind(domain, &mut k, digest);
         let row = self.db.original(&k)?.ok_or(BridgeError::Denied)?;
         self.read(row, true).await
     }
@@ -621,6 +686,18 @@ impl Bridge {
             "invalid_image" => Some((
                 State::Failed,
                 "这张图片无法读取，未交给模型。请重新发送一张 PNG 图片。",
+            )),
+            "invalid_file" => Some((
+                State::Failed,
+                "文件未提交。请发送 64 KiB 以内的 UTF-8 文本文件。",
+            )),
+            "file_quota" => Some((
+                State::Failed,
+                "本会话的文本附件已满，文件没有提交。可以在新会话中发送。",
+            )),
+            "file_upgrade_needed" => Some((
+                State::Failed,
+                "当前 WeCode 版本不支持接收文本文件，请升级后重新发送。",
             )),
             "image_upgrade_needed" => Some((
                 State::Failed,

@@ -1,0 +1,55 @@
+{
+  "dateUtc": "2026-12-05",
+  "platform": "macOS 26.7.3 arm64",
+  "candidate": "dev-b882311cc8114807",
+  "pluginVersion": "0.1.10",
+  "build": {
+    "command": "cargo dev-install",
+    "fixture": "cargo build --release --locked --offline --features fixture --bin wecode-wecom-bot",
+    "inputs": {
+      "wecode": {
+        "baseMain": "19d6804614fd34fa29803b6d1e9934d2b86f6dfd",
+        "workingProductInputsSha256": "cf16de247eea301649928e4e26088c029ba49e6e2394acd9e9062fdfe30fa8d0",
+        "changedProductInputFiles": 47
+      },
+      "wecode-plugins": {
+        "baseMain": "6baf24c7b2ef66c60882a8f43b2c2d3d46a43371",
+        "workingProductInputsSha256": "3faaf2b5d1a9af9adcaf66e58d0a7657d3ceb4ab9cef507b41d010427977c5be",
+        "changedProductInputFiles": 24
+      }
+    },
+    "notes": "The main working directories contained the related W-254/255/259/260 batch. Each digest covers the sorted UTF-8 path→SHA-256 map of host product roots (.cargo, Cargo manifests, crates, scripts, web source/public plus build manifests) or plugin product roots (Cargo manifests, src, package, scripts/pack.py). Recorded before and after the combined build. The fixture does not include the later independent W-258 supervisor commit or the W-259 follow-up. The installed candidate is isolated; this receipt is not a published release."
+  },
+  "hostLauncherSha256": "f33efd0ae480cfa36b89995a21178d9d1cfecd37b10965e5c8ca246ecd1a8645",
+  "hostTuiSha256": "8066c3481e247f50e2fe1061ff8041e442929f7b7c6cd8b52864528b958eb647",
+  "fixtureExecutableSha256": "5471b8bccf29c2644393d2bf9006a55604cc55d5053be41b5ad0c5789b66b220",
+  "method": "The ordinary /plugins TUI in a private tmux terminal selects a workspace and grants or revokes the exact HTTPS text-file origin. The installed host starts the actual supervised plugin against a local synthetic encrypted-media endpoint and synthetic WebSocket. The fixed HTTP model must call the native reader and reconstruct the unpredictable text from two pages on each of three turns. The in-flight revocation blocks the HTTPS response until the original owner revokes that grant in the TUI.",
+  "reproduce": "python3 -B tests/ordinary_media.py --files --launcher <installed-wecode> --fixture-bin <fixture-binary>",
+  "syntheticOriginal": "47 UTF-8 bytes including leading/trailing spaces, CRLF, a tab, emoji, a combining mark and a fresh random nonce. The digest and fixture package seal below are from the recorded run.",
+  "actual": {
+    "host_app_sha256": "4583b257dca38f5053598a2a038a335ebd2cbf17354845639dcee8bfdc68a00c",
+    "installed_fixture_package": "2006767f80c15866023ee2f18459f497f5b7954d48c40a74589c7ac6104eda1e",
+    "original_bytes": 47,
+    "original_sha256": "bc7d9a67d51b780cf468c7dab9b20324c224241fa39b914822fc15f6c2b8840b",
+    "external_original_exact": true,
+    "native_tui_original_exact": true,
+    "external_after_private_turn_exact": true,
+    "private_input_disclosed": false,
+    "unchanged_duplicate_dispatches": 0,
+    "old_image_grant_file_fetches": 0,
+    "wrong_sender_fetches": 0,
+    "changed_duplicate_dispatches": 0,
+    "binary_dispatches": 0,
+    "revoked_file_fetches": 0,
+    "revocation_during_download_dispatches": 0,
+    "verified_fetches": 5,
+    "fixed_model_requests": 9,
+    "real_wecom": false,
+    "real_model": false
+  },
+  "notCovered": [
+    "Real enterprise account, delivery limits and model capability",
+    "General binary, office files, outbound arbitrary files and per-token response streaming",
+    "No requirement to disclose previous local-only inputs to an external sender; scoped file access is not whole-ledger access."
+  ]
+}

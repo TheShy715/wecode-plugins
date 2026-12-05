@@ -324,8 +324,8 @@ impl Manager {
             !existing.is_empty(),
             existing.iter().any(|r| r.binding.is_some()),
         )?;
-        if mode == setup::Mode::OwnerMedia {
-            return self.choose_owner_media(&existing);
+        if matches!(mode, setup::Mode::OwnerMedia | setup::Mode::OwnerFiles) {
+            return self.choose_owner_media(&existing, mode == setup::Mode::OwnerFiles);
         }
         if mode == setup::Mode::ExistingProject {
             return self.choose_existing_project(&existing, &offer);

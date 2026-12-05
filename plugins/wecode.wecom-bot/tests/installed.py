@@ -104,8 +104,13 @@ class MediaServer(http.server.BaseHTTPRequestHandler):
     def log_message(self,*args):pass
     def do_GET(self):
         assert self.path=="/asset" and self.headers.get("Host")=="media.wecode.test"
-        self.server.fetches+=1;self.send_response(200);self.send_header("Content-Length",str(len(CIPHERTEXT)))
-        self.end_headers();self.wfile.write(CIPHERTEXT)
+        data=getattr(self.server,"ciphertext",CIPHERTEXT)
+        self.server.fetches+=1
+        hold=getattr(self.server,"hold_response",None)
+        if hold is not None:
+            assert hold.wait(8), "controlled download reached no release"
+        self.send_response(200);self.send_header("Content-Length",str(len(data)))
+        self.end_headers();self.wfile.write(data)
 
 def serve_tls(root):
     # Ephemeral per-run authority, strict DNS SAN; never install a test CA in the system.

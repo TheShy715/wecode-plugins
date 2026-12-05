@@ -106,6 +106,10 @@ impl Origins {
         Ok(self)
     }
 
+    pub(crate) fn includes(&self, origin: &str) -> bool {
+        self.allowed.contains(origin)
+    }
+
     fn check(&self, url: &Url) -> Result<(), Error> {
         if is_https_dns_url(url) && self.allowed.contains(&url.origin().ascii_serialization()) {
             Ok(())
