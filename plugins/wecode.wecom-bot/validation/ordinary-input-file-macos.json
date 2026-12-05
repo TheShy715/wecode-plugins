@@ -100,9 +100,15 @@
       "bytes": 3880522,
       "zipSha256": "8335a1f693b29c826ce7db0edb57151c7e4d5a757b80f71468b783bc98d81d89",
       "entrySha256": "1b79000fa75c393c2b8518bae3a84c4b03cbf77974ff40dc60441f4cf6f7523b",
-      "managedSeal": "952b5697d5c1ca4b89a038e01e0b2bf55e67596b8929c0eb383d63d8c4fde502",
+      "managedSeal": "db21bd11e59ec6007bf654fe3bcb663f12310b4070cdd9e7f2fba133a93554ce",
       "verifiedByInstalledHost": true,
-      "archiveVerification": "Default cargo features (no fixture). SHA256SUMS and ZIP CRCs checked; all eight entries match the staged production package byte-for-byte. The detached publisher signature is absent; the ARM64 binary has an ad-hoc linker signature verified with codesign --verify --strict (no Developer ID)."
+      "archiveVerification": "Default cargo features (no fixture). SHA256SUMS and ZIP CRCs checked; all eight entries match the staged production package byte-for-byte. The detached publisher signature is absent; the ARM64 binary has an ad-hoc linker signature verified with codesign --verify --strict (no Developer ID).",
+      "legacyDirectorySnapshotSha256": "952b5697d5c1ca4b89a038e01e0b2bf55e67596b8929c0eb383d63d8c4fde502",
+      "sealCorrection": {
+        "previousEvidenceCommit": "63a2d3cb8854110c416c096388b60e9ef9b0db9e",
+        "initialObservation": "Install directly into an empty store returned the directory snapshot SHA above (snapshots/<digest>), initially mislabeled as the managed seal. That readback remains valid for the legacy layout only.",
+        "managedRetest": "Two fresh stores were explicitly initialized with the installed candidate's plugin-packages init-managed. The same normal ZIP was independently extracted twice: declared resource/entry modes 0644/0755 versus private 0600/0700. Both installs returned the same .wecode-managed-v1/assets/<managedSeal>.bundle and both plugin-packages verify calls reported valid:true. ZIP, file content, production executable and source commits did not change."
+      }
     },
     "scope": "The private TUI/FileModel/WebSocket peer checks above ran against the feature-gated fixture binary only. The separate normal package was installed and verified by the same host without authenticating to a commercial bot or sending a model request. This is neither a new official release nor commercial end-to-end evidence."
   }
