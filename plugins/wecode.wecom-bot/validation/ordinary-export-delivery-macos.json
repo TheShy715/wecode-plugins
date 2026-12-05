@@ -1,0 +1,366 @@
+{
+  "task": "W-255 / distinguish upload failure, a file reply and its own wire acknowledgement",
+  "dateUtc": "2026-12-05",
+  "platform": "M3 Pro / macOS 26.7.3 (25G342) arm64",
+  "host": {
+    "source": "059b519ddb086b62d75940c1bc08a40de9fce338",
+    "installed": "dev-e44b15ef2a0f4656",
+    "appSHA256": "3470f98b17399585a6d64044359ef9f340a9100bbf7ed75fd01c932563b75645",
+    "build": "previously verified ordinary cargo dev-install; reused exact same App both arms",
+    "hostCodeChangedByThisSlice": false,
+    "mainReadDuringWork": "947e30c23277612633547e0c0ee5414771a0150f",
+    "notAClaim": "No reconstruction or rerun of the newer host; no commercial Bot/model or Web claim."
+  },
+  "method": [
+    "Same actual installed launcher/App, independently isolated profiles, sealed fixture-native authors and ordinary /plugins. Select the current foreground project for a synthetic already-paired owner through the existing private setup.",
+    "A fixed model consumes the real original workspace read and produces its visible answer: 27 UTF-8 bytes. Every file request then reads that same normal session without another model turn.",
+    "The local recipient records actual init/chunk/finish and file frames separately, with exact original bytes. A known failed or malformed upload is not a file send. The explicit media rejection and an already received file whose acknowledgement is deliberately withheld are distinct; the latter really retires the original socket.",
+    "For each of six event redeliveries and the invalid sender, an independent ordinary /status returns original content. This prevents a saturated control queue from being mistaken for no replay; actual uploads and wire receipts remain unchanged.",
+    "Wire failure text is claimed only for a known absent file and the current authorized original private callback; assert a separate SQLite event/phase acknowledgement. Disconnect while uploading observes a successor but delivers neither a file nor a notice."
+  ],
+  "baseline": {
+    "authorSource": "0484b479db4412911b666c76de147bbda7ed3315",
+    "latestBaseWithSameAuthorRuntime": "324248a3d11d5ddd2230eb3278e95a4fe254c04d",
+    "exit": 0,
+    "rawSHA256": "32a872afa5d71d50bc242b16453d342f514ba9eba7a3aa674047e33ab40dc354",
+    "raw": {
+      "host_app_sha256": "3470f98b17399585a6d64044359ef9f340a9100bbf7ed75fd01c932563b75645",
+      "author_fixture_sha256": "181d7d2d5f27e0c6f012842a2c10313cc000fce44d8ddedfa742787b472646df",
+      "installed_fixture_seal": "13e11ffd460531486ad04a6fd61845424ca8abe8b17cf3bbacaa1249d0f4f25d",
+      "cases": {
+        "confirmed": {
+          "upload_frames": [
+            "init",
+            "chunk",
+            "finish"
+          ],
+          "file_messages": 1,
+          "text_notices": 0,
+          "notice": null,
+          "receipt": {
+            "control": "confirmed"
+          },
+          "new_connection": false
+        },
+        "upload-rejected": {
+          "upload_frames": [
+            "init",
+            "chunk",
+            "finish"
+          ],
+          "file_messages": 0,
+          "text_notices": 0,
+          "notice": null,
+          "receipt": {
+            "control": "unknown"
+          },
+          "new_connection": false
+        },
+        "no-reference": {
+          "upload_frames": [
+            "init",
+            "chunk",
+            "finish"
+          ],
+          "file_messages": 0,
+          "text_notices": 0,
+          "notice": null,
+          "receipt": {
+            "control": "unknown"
+          },
+          "new_connection": false
+        },
+        "media-rejected": {
+          "upload_frames": [
+            "init",
+            "chunk",
+            "finish"
+          ],
+          "file_messages": 1,
+          "text_notices": 0,
+          "notice": null,
+          "receipt": {
+            "control": "unknown"
+          },
+          "new_connection": false
+        },
+        "media-unconfirmed": {
+          "upload_frames": [
+            "init",
+            "chunk",
+            "finish"
+          ],
+          "file_messages": 1,
+          "text_notices": 0,
+          "notice": null,
+          "receipt": {
+            "control": "unknown"
+          },
+          "new_connection": true
+        },
+        "old-socket": {
+          "upload_frames": [
+            "init",
+            "chunk",
+            "finish"
+          ],
+          "file_messages": 0,
+          "text_notices": 0,
+          "notice": null,
+          "receipt": {
+            "control": "unknown"
+          },
+          "new_connection": true
+        }
+      },
+      "original_content_bytes": 27,
+      "original_content_sha256": "616be3b5e9919c76ce702a1030315b42f638c59b7c7f55bb7dc9ab8b655115cb",
+      "same_original_session": true,
+      "model_requests": 2,
+      "duplicate_upload_or_send": 0,
+      "wrong_owner_upload_or_notice": 0,
+      "proactive_messages": 0,
+      "real_wecom": false,
+      "real_model": false
+    }
+  },
+  "candidate": {
+    "authorSource": "2e7ff62b4ea7389e654048617bdd1a591288f7a7",
+    "productionDiffSHA256": "5ac10662cdc935d4cd2c1d87f219f09b4ad58dbfb7d0adf946b6c492428e5e47",
+    "exit": 0,
+    "rawSHA256": "f885f7c7825ed28f669b3003783f1f8777a9ac113efe3352a2468fc1085f5919",
+    "raw": {
+      "host_app_sha256": "3470f98b17399585a6d64044359ef9f340a9100bbf7ed75fd01c932563b75645",
+      "author_fixture_sha256": "a8f662dc610a544be0f77926cc1916dbb28c9d1dd366e6d31c041c9ab0d788f0",
+      "installed_fixture_seal": "0679768e70088c7b6f83d64f97be51c7a4bf62af2434cdd4ff6b73345cbaf2d9",
+      "cases": {
+        "confirmed": {
+          "upload_frames": [
+            "init",
+            "chunk",
+            "finish"
+          ],
+          "file_messages": 1,
+          "text_notices": 0,
+          "notice": null,
+          "receipt": {
+            "control": "confirmed"
+          },
+          "new_connection": false
+        },
+        "upload-rejected": {
+          "upload_frames": [
+            "init",
+            "chunk",
+            "finish"
+          ],
+          "file_messages": 0,
+          "text_notices": 1,
+          "notice": "文件未发送。原内容仍可在 WeCode 会话中查看。",
+          "receipt": {
+            "control": "not_sent",
+            "export_notice": "confirmed"
+          },
+          "new_connection": false
+        },
+        "no-reference": {
+          "upload_frames": [
+            "init",
+            "chunk",
+            "finish"
+          ],
+          "file_messages": 0,
+          "text_notices": 1,
+          "notice": "文件未发送。原内容仍可在 WeCode 会话中查看。",
+          "receipt": {
+            "control": "not_sent",
+            "export_notice": "confirmed"
+          },
+          "new_connection": false
+        },
+        "media-rejected": {
+          "upload_frames": [
+            "init",
+            "chunk",
+            "finish"
+          ],
+          "file_messages": 1,
+          "text_notices": 0,
+          "notice": null,
+          "receipt": {
+            "control": "rejected"
+          },
+          "new_connection": false
+        },
+        "media-unconfirmed": {
+          "upload_frames": [
+            "init",
+            "chunk",
+            "finish"
+          ],
+          "file_messages": 1,
+          "text_notices": 0,
+          "notice": null,
+          "receipt": {
+            "control": "unknown"
+          },
+          "new_connection": true
+        },
+        "old-socket": {
+          "upload_frames": [
+            "init",
+            "chunk",
+            "finish"
+          ],
+          "file_messages": 0,
+          "text_notices": 0,
+          "notice": null,
+          "receipt": {
+            "control": "not_sent"
+          },
+          "new_connection": true
+        }
+      },
+      "original_content_bytes": 27,
+      "original_content_sha256": "616be3b5e9919c76ce702a1030315b42f638c59b7c7f55bb7dc9ab8b655115cb",
+      "same_original_session": true,
+      "model_requests": 2,
+      "duplicate_upload_or_send": 0,
+      "wrong_owner_upload_or_notice": 0,
+      "proactive_messages": 0,
+      "real_wecom": false,
+      "real_model": false
+    }
+  },
+  "matrix": [
+    {
+      "case": "confirmed",
+      "before": {
+        "file_messages": 1,
+        "text_notices": 0,
+        "receipt": {
+          "control": "confirmed"
+        }
+      },
+      "after": {
+        "file_messages": 1,
+        "text_notices": 0,
+        "receipt": {
+          "control": "confirmed"
+        }
+      }
+    },
+    {
+      "case": "upload-rejected",
+      "before": {
+        "file_messages": 0,
+        "text_notices": 0,
+        "receipt": {
+          "control": "unknown"
+        }
+      },
+      "after": {
+        "file_messages": 0,
+        "text_notices": 1,
+        "receipt": {
+          "control": "not_sent",
+          "export_notice": "confirmed"
+        }
+      }
+    },
+    {
+      "case": "no-reference",
+      "before": {
+        "file_messages": 0,
+        "text_notices": 0,
+        "receipt": {
+          "control": "unknown"
+        }
+      },
+      "after": {
+        "file_messages": 0,
+        "text_notices": 1,
+        "receipt": {
+          "control": "not_sent",
+          "export_notice": "confirmed"
+        }
+      }
+    },
+    {
+      "case": "media-rejected",
+      "before": {
+        "file_messages": 1,
+        "text_notices": 0,
+        "receipt": {
+          "control": "unknown"
+        }
+      },
+      "after": {
+        "file_messages": 1,
+        "text_notices": 0,
+        "receipt": {
+          "control": "rejected"
+        }
+      }
+    },
+    {
+      "case": "media-unconfirmed",
+      "before": {
+        "file_messages": 1,
+        "text_notices": 0,
+        "receipt": {
+          "control": "unknown"
+        }
+      },
+      "after": {
+        "file_messages": 1,
+        "text_notices": 0,
+        "receipt": {
+          "control": "unknown"
+        }
+      }
+    },
+    {
+      "case": "old-socket",
+      "before": {
+        "file_messages": 0,
+        "text_notices": 0,
+        "receipt": {
+          "control": "unknown"
+        }
+      },
+      "after": {
+        "file_messages": 0,
+        "text_notices": 0,
+        "receipt": {
+          "control": "not_sent"
+        }
+      }
+    }
+  ],
+  "compiledChecks": {
+    "lockedOfflineFixtureLib": {
+      "serialPassed": 50,
+      "exit": 0
+    },
+    "lockedOfflineBridge": {
+      "serialPassed": 14,
+      "exit": 0
+    },
+    "lockedOfflineFixtureClippyAllTargetsWarningsDenied": {
+      "exit": 0
+    },
+    "lockedOfflineReleaseFixture": {
+      "exit": 0
+    }
+  },
+  "probe": {
+    "path": "tests/ordinary_export_delivery.py",
+    "SHA256": "db0863cba43844f52c3c2be6b8138e79c00591539773bf335e60af04a870b3e1",
+    "peerPath": "tests/installed.py",
+    "peerSHA256": "89ac5d4020b6f53474d8ca37f21724e885c42760ec3cfe0ab9beecda8bd2c99c",
+    "rerun": "python3 -B tests/ordinary_export_delivery.py --launcher <installed-wecode> --fixture-bin <author-release-fixture> --expect <old-or-current>",
+    "fixtureCorrections": "Early probe-only failures are not counted as product failures: shorten the test project's printed path, seed the documented legacy owner eligibility flag, correct the synthetic peer's mutually exclusive extended frame-length parsing, then pair each redelivery with a real read instead of saturating a four-slot control fixture. All six old/new runtime cases used the corrected common probe."
+  },
+  "boundary": "Ordinary, already bound owner private chat and the user's explicit /file. No new delivery entitlement, file type, remote target, automatic retry, output upload policy, Web/TUI configuration action or claim of commercial delivery."
+}
