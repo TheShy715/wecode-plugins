@@ -53,7 +53,8 @@ async def run(root, opts):
     from ordinary_input_file import FileModel
     from ordinary_png_file import Model as EnvelopeModel
     old=getattr(opts,"previous_png_package",None)
-    model = http.server.ThreadingHTTPServer(("127.0.0.1",0), EnvelopeModel if old else FileModel if opts.files else PictureModel)
+    two=getattr(opts,"two_png_bots",False)
+    model = http.server.ThreadingHTTPServer(("127.0.0.1",0), EnvelopeModel if (old or two) else FileModel if opts.files else PictureModel)
     model.release = threading.Event()
     model.images = []
     threading.Thread(target=model.serve_forever,daemon=True).start()
@@ -62,11 +63,12 @@ async def run(root, opts):
     wire = await asyncio.start_server(peer.conn, "127.0.0.1", 0)
     tui = None
     started = False
+    cleanup=[]
     try:
         port = wire.sockets[0].getsockname()[1]
         app,profile,host_project,seal,base = binary_setup(root,opts.fixture_bin,launcher,model,port,env,seed=False)
         rebind=getattr(opts,"rebind_png",False)
-        if rebind: project=host_project
+        if rebind or two: project=host_project
         tui = Tui(root,launcher,profile,env,cwd=project)
         await tui.wait("Ctrl+J")
         await open_plugins(tui)
@@ -74,11 +76,12 @@ async def run(root, opts):
         data = root/"packages"/".wecode-managed-v1"/"data-v1"
         state, = (p for p in data.iterdir() if p.is_dir())
         pair=None
-        if rebind:
+        if rebind or two:
             from ordinary_media_pair import enroll
-            async def pair():
-                return await enroll(root,base,opts.wecode_web.resolve(),peer,port,media,state)
-            await pair()
+            async def pair(owner=peer,peer_port=port):
+                return await enroll(root,base,opts.wecode_web.resolve(),owner,peer_port,media,state)
+            first=await pair()
+            if two: cleanup.append(first.name)
             await tui.wait("机器人 1")
         else:
             settings = state/"settings.json"
@@ -91,25 +94,35 @@ async def run(root, opts):
         assert accepted(root)[0][1] == str(project.resolve())
         api(base,"/api/tasks",{"instance":"local","task":"bot-management"})
         seq = 0
-        def manage(op):
+        def manage(op,bot=None):
             nonlocal seq
             seq += 1
             r = api(base,"/api/tasks/local/bot-management/commands",
-                {"id":f"media-{seq}","name":PKG+"::wecom-bot."+op,"input":{}})
+                {"id":f"media-{seq}","name":PKG+"::wecom-bot."+op,"input":({"bot_key":bot} if bot else {})})
             assert r["status"]=="succeeded", r
             return r["value"]
         started = True
         assert manage("start")["start_requested"]
         await peer.wait(lambda:peer.active is not None,"supervised owner connection")
-        async def media_setting(value, mode=5, before_apply=None):
+        async def media_setting(value, mode=5, before_apply=None,target_label=None):
             await tui.select("添加机器人")
             await tui.wait("5  已配对机器人：管理图片来源" if mode==5 else ("6  已配对机器人：管理文件来源","6  已配对机器人：管理文本文件来源"))
             tui.text(str(mode))
+            if target_label:
+                import re
+                listing=await tui.wait('序号（回车取消）')
+                matches=re.findall(r'^\s*(\d+)\s+'+re.escape(target_label)+r'\s*$',listing,re.MULTILINE)
+                assert len(matches)==1,listing
+                tui.text(matches[0])
             await tui.wait("输入新的来源")
             if before_apply is not None:
                 await before_apply()
             tui.text(value)
             await tui.wait("已结束本机设置")
+        if two:
+            from ordinary_file_two_bots import exercise
+            facts=await exercise(peer,media,model,media_setting,manage,pair,cleanup)
+            return dict(host_app_sha256=sha(app),installed_fixture_package=seal,**facts)
         if old:
             from ordinary_png_file import exercise
             facts=await exercise(tui,peer,media,model,media_setting,manage,old,app,launcher,profile,root,env,pair=pair)
@@ -168,7 +181,9 @@ async def run(root, opts):
         model.release.set()
         if started:
             try:
-                manage("stop")
+                if cleanup:
+                    for key in cleanup: manage("stop",key)
+                else: manage("stop")
             except (OSError,KeyError,AssertionError):
                 pass
         if tui:
@@ -188,10 +203,13 @@ if __name__=="__main__":
     parser.add_argument("--previous-png-package",type=Path, help="Mounted real 0.1.11 fixture package for the PNG-file upgrade/rollback journey")
     parser.add_argument("--rebind-png",action="store_true",help="Verify fresh and old same-owner pairing in a real installed private Web UI")
     parser.add_argument("--wecode-web",type=Path,help="WeCode source web/ with installed Playwright devDependencies")
+    parser.add_argument("--two-png-bots",action="store_true",help="Verify two simultaneous independent same-workspace owners using installed private Web setup")
     args=parser.parse_args()
+    if args.two_png_bots and (not args.wecode_web or not args.wecode_web.is_dir() or args.previous_png_package):
+        parser.error("--two-png-bots requires --wecode-web; test it independently from the rollback case")
     if args.rebind_png and not (args.previous_png_package and args.wecode_web and args.wecode_web.is_dir()):
         parser.error("--rebind-png requires --previous-png-package and --wecode-web")
     args.fixture_bin=args.fixture_bin.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="wecode-ordinary-media-") as tmp:
-        result=asyncio.run(asyncio.wait_for(run(Path(tmp).resolve(),args),190 if args.rebind_png else 120))
+        result=asyncio.run(asyncio.wait_for(run(Path(tmp).resolve(),args),190 if args.rebind_png or args.two_png_bots else 120))
     print(json.dumps(result,ensure_ascii=False))

@@ -4,7 +4,7 @@ import {join} from 'node:path';
 import {readdir} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
 import assert from 'node:assert/strict';
-const [root,host,web] = process.argv.slice(2);
+const [root,host,web,bot] = process.argv.slice(2);
 const {chromium,expect} = createRequire(join(web,'package.json'))('@playwright/test');
 const browser=await chromium.launch({channel:'chrome'});
 try {
@@ -25,7 +25,7 @@ try {
   await expect.poll(async()=>(await files()).length).toBe(1);
   const p=await ctx.newPage();await p.goto(pathToFileURL(join(root,'packages',(await files())[0])).href);
   await p.getByRole('button',{name:'手动填写'}).click();
-  await p.getByLabel('Bot ID').fill('fixture.bot');
+  await p.getByLabel('Bot ID').fill(bot);
   await p.getByLabel('Bot Secret').fill('synthetic-not-a-credential');
   await p.getByRole('button',{name:'验证并配对'}).click();
   const proof=p.locator('code');await expect(proof).toBeVisible();

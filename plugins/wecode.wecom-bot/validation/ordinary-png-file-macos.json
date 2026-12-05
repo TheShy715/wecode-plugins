@@ -133,6 +133,25 @@
       "fixed_model_requests": 9,
       "real_wecom": false,
       "real_model": false
+    },
+    "twoSimultaneousNamedBots": {
+      "host_app_sha256": "9a8909d54b6738b1d388d1dc6a8c7362d79d0ec1f52f0e756f0fe92f3cadf335",
+      "installed_fixture_package": "089901ad3ae853d3d01f53c0915e1dc68f1b183d99414e0261e7460bf3a75950",
+      "distinct_paired_bots": 2,
+      "same_owner_project_https_origin": true,
+      "simultaneous_supervised_connections": 2,
+      "same_message_id_not_global": true,
+      "second_without_grant_fetches": 0,
+      "second_without_grant_dispatches": 0,
+      "first_after_own_revocation_fetches": 0,
+      "second_after_first_revocation_delivered": true,
+      "distinct_native_threads": true,
+      "model_calls": 3,
+      "verified_original_fetches": 3,
+      "original_png_sha256": "6c54d5b23a761aa92da26a45323650a806dee032e1670974e7d48bb0d3c2832a",
+      "model_pixels": "ff00000000ff",
+      "real_model": false,
+      "real_wecom": false
     }
   },
   "engineering": {
@@ -149,7 +168,8 @@
   "rerun": [
     "python3 -B tests/ordinary_media.py --launcher <installed-wecode> --fixture-bin <current-author-fixture> --previous-png-package <0.1.11-managed-package-directory>",
     "Add --rebind-png --wecode-web <wecode-source/web> for actual browser same-owner pairing; needs tmux, isolated Chromium/Chrome and Playwright.",
-    "python3 -B tests/ordinary_media.py --launcher <installed-wecode> --fixture-bin <current-author-fixture> --files"
+    "python3 -B tests/ordinary_media.py --launcher <installed-wecode> --fixture-bin <current-author-fixture> --files",
+    "python3 -B tests/ordinary_media.py --launcher <installed-wecode> --fixture-bin <current-author-fixture> --two-png-bots --wecode-web <wecode-source/web>"
   ],
   "notCovered": [
     "Only existing bounded, fully decoded static PNGs (512 KiB, dimensions ≤2048, ≤1,048,576 pixels) and UTF-8 text (64 KiB); not arbitrary binaries, Office, PDF, group attachment intake or speculative streaming.",
