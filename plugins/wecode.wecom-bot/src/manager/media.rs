@@ -107,10 +107,7 @@ impl Manager {
                 .save_file_policy(&current.unwrap(), &origins);
         }
         settings.media_origins = origins;
-        selected
-            .bot
-            .state
-            .write(selected.bot.state.settings_name(), &settings)
+        super::pairing::update_settings(&selected.bot.state, &settings)
     }
 }
 

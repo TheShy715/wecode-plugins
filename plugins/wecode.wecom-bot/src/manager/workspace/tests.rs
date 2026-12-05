@@ -59,8 +59,10 @@ fn pairing_freezes_actual_window_with_distinct_bots_no_path_or_ticket_outside_se
         json!({"source":source(&settings("a","self")),"existing":null})
     );
     let cold = Manager::new(StateDir::open(&root).unwrap());
-    cold.call("start", Some(&a.key), None).unwrap();
-    cold.call("stop", Some(&a.key), None).unwrap();
+    cold.call("start", Some(&a.connection_ref().unwrap()), None)
+        .unwrap();
+    cold.call("stop", Some(&a.connection_ref().unwrap()), None)
+        .unwrap();
     assert!(
         second
             .bind(&a.state, &settings("a", "self"), false)
@@ -98,8 +100,8 @@ fn pairing_freezes_actual_window_with_distinct_bots_no_path_or_ticket_outside_se
     assert!(!wire.contains(ONE) && !wire.contains(TWO));
     assert!(!wire.contains(temp.path().to_str().unwrap()));
     for (key, own, other) in [
-        (&a.key, "window-a", "window-b"),
-        (&b.key, "window-b", "window-a"),
+        (a.connection_ref().unwrap(), "window-a", "window-b"),
+        (b.connection_ref().unwrap(), "window-b", "window-a"),
     ] {
         let row = panel["rows"]
             .as_array()
@@ -135,7 +137,9 @@ fn legacy_add_start_and_advanced_empty_allowlist_do_not_acquire_native_authority
             .bind(&constrained.state, &settings("a", "self"), false)
             .is_err()
     );
-    manager.call("start", Some(&legacy.key), None).unwrap();
+    manager
+        .call("start", Some(&legacy.connection_ref().unwrap()), None)
+        .unwrap();
     assert!(
         legacy
             .state
@@ -155,7 +159,9 @@ fn unbind_and_private_repair_can_restore_the_same_project_without_widening_an_ac
     let bot = manager
         .add_local(settings("same", "self"), Permission::Paired(&a))
         .unwrap();
-    manager.call("unbind", Some(&bot.key), None).unwrap();
+    manager
+        .call("unbind", Some(&bot.connection_ref().unwrap()), None)
+        .unwrap();
     let bot = manager
         .add_local(settings("same", "self"), Permission::Restricted)
         .unwrap();
@@ -166,7 +172,9 @@ fn unbind_and_private_repair_can_restore_the_same_project_without_widening_an_ac
             .unwrap()
             .is_none()
     );
-    manager.call("unbind", Some(&bot.key), None).unwrap();
+    manager
+        .call("unbind", Some(&bot.connection_ref().unwrap()), None)
+        .unwrap();
     let again = offer(temp.path(), "launch", TWO);
     let bot = manager
         .add_local(settings("same", "self"), Permission::Paired(&again))
@@ -213,7 +221,9 @@ fn media_setting_is_a_private_existing_owner_edit_not_a_grant() {
             .is_err()
     );
     assert!(bot.state.settings().unwrap().media_origins.is_empty());
+    let existing = bot.connection_ref().unwrap();
     manager.save_owner_media(row, origin.clone()).unwrap();
+    assert_eq!(bot.connection_ref().unwrap(), existing);
     assert!(
         bot.state.input_file_policy(ONE).unwrap().origins.is_empty(),
         "old image grant does not authorize files"

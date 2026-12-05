@@ -12,8 +12,9 @@ from pathlib import Path
 import tempfile
 import threading
 
+from installed import row_target
 from installed import BOT, DUMMY, MEMBER, Synthetic, dumped, sha
-from legacy_migration import background, call, end
+from legacy_migration import background, call, confirm_legacy, end
 from notifications import Host
 
 
@@ -38,8 +39,9 @@ async def exercise(exe, version, state):
                                     f"127.0.0.1:{server.sockets[0].getsockname()[1]}"}))
         supplied.chmod(0o600)
         bot, = call(exe, state, "list")["value"]["bots"]
+        bot = confirm_legacy(exe, state, bot)
         key = bot["bot_key"]
-        started = call(exe, state, "start", bot_key=key)
+        started = call(exe, state, "start", **row_target(bot, "start"))
         assert started["status"] == "succeeded" and started["value"]["start_requested"]
         assert (state / "legacy-settings.json").is_file() and not supplied.exists()
 
@@ -77,7 +79,7 @@ async def exercise(exe, version, state):
                         "ordinary status confirms the selected Bot is online", 5)
         assert desired.read_bytes() == original and marker.is_file()
         assert connections == peer.auths == 1 and peer.error is None
-        stop = call(exe, state, "stop", bot_key=key)
+        stop = call(exe, state, "stop", **row_target(bot, "stop"))
         assert stop["status"] == "succeeded" and stop["value"]["start_requested"] is False
         await peer.wait(lambda: not peer.clients, "ordinary Stop closes the only connection", 5)
         assert connections == peer.auths == 1 and host.sends == 0

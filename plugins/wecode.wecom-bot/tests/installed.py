@@ -31,6 +31,36 @@ def api(base,path,data=None):
                 headers={"Content-Type":"application/json","x-wecode-local-request":"1"})
     with build_opener(ProxyHandler({})).open(req,timeout=10) as res: return json.load(res)
 
+def row_target(row, operation):
+    # Historical fixture binaries retain their original input contract.
+    if operation == "status" or "connection_ref" not in row:
+        return {"bot_key": row["bot_key"]}
+    return {"connection_ref": row["connection_ref"]}
+
+
+def management_input(command, operation, bot=None):
+    if operation == "status":
+        return {"bot_key": bot} if bot else {}
+    if operation not in ("start", "stop", "rename", "unbind"):
+        return {}
+    row, = [row for row in command("list")["bots"] if row.get("configured")
+            and (bot is None or bot == row["bot_key"])]
+    return row_target(row, operation)
+
+
+def confirm_seeded_connections(base, task):
+    # Explicitly adopt hand-seeded v1 test connections through the installed
+    # management action, never by mutating their state files in this helper.
+    rows = api(base, f"/api/instances/local/plugin-management/{PKG}")["rows"]
+    for i, row in enumerate(rows):
+        for action in row["actions"]:
+            if action["id"] == "confirm_current":
+                response = api(base, f"/api/tasks/local/{task}/commands", {
+                    "id": f"confirm-seeded-{i}", "name": action["name"], "input": action["input"],
+                })
+                assert response["status"] == "succeeded", response
+
+
 def setup_tty(exe,profile,media_origin="",bot=BOT):
     # Separate helper process; no fork of an active thread pool. Only generated fixture values.
     import pty
@@ -311,7 +341,15 @@ async def exercise(root,args):
                 raise AssertionError("host unavailable")
             except BaseException:
                 p.terminate();p.wait(timeout=15);raise
+        listing = 0
         def command(op,n,inp=None):
+            nonlocal listing
+            def list_for_target(request):
+                nonlocal listing
+                listing += 1
+                return command(request, "list-" + str(listing), {})
+            if inp is None:
+                inp = management_input(list_for_target, op)
             v=api(base,"/api/tasks/local/bot-management/commands",{"id":"cmd-"+str(n),"name":PKG+"::wecom-bot."+op,"input":inp or {}})
             assert v["status"]=="succeeded",(op,v);return v["value"]
         host=await start_host();api(base,"/api/tasks",{"instance":"local","task":"bot-management"})
@@ -378,7 +416,7 @@ async def exercise(root,args):
                 assert all(x not in dumped(rows) for x in (BOT,peer_b.bot,DUMMY,MEMBER))
                 a,b=sorted(rows,key=lambda r:not r["start_requested"])
                 assert a["start_requested"] and not b["start_requested"]
-                def targeted(op,num,row):return command("manage",num,{"operation":op,"bot_key":row["bot_key"]})
+                def targeted(op,num,row):return command("manage",num,{"operation":op,**row_target(row, op)})
                 assert targeted("start",11,b)["start_requested"]
                 await peer_b.wait(lambda:peer_b.active is not None,"simultaneous second connection")
                 assert ws.active is not None

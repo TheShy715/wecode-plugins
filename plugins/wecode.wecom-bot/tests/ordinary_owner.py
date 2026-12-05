@@ -18,6 +18,7 @@ from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 
+from installed import confirm_seeded_connections, management_input
 from installed import BOT, DUMMY, MEMBER, PKG, Synthetic, api, binary_setup, dumped, sha, write
 from native_panel import Tui, label, open_plugins
 from owner_workspace_ui import accepted, choose, close_private_windows
@@ -156,13 +157,14 @@ async def check(root, options):
         await choose(tui, project)
         assert accepted(root)[0][1] == str(project.resolve())
         api(base, "/api/tasks", {"instance":"local","task":"bot-management"})
+        confirm_seeded_connections(base, "bot-management")
         command_sequence = 0
 
         def command(op):
             nonlocal command_sequence
             command_sequence += 1
             response = api(base, "/api/tasks/local/bot-management/commands",
-                {"id":f"ordinary-owner-{op}-{command_sequence}","name":PKG+"::wecom-bot."+op,"input":{}})
+                {"id":f"ordinary-owner-{op}-{command_sequence}","name":PKG+"::wecom-bot."+op,"input":management_input(command,op)})
             assert response["status"] == "succeeded", (op,response)
             return response["value"]
         started = True

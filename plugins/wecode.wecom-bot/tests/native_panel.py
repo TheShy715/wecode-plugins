@@ -87,7 +87,7 @@ def label(bot, *, legacy=False):
     return {BOT: "机器人 1", "second.fixture.bot": "机器人 2"}[bot]
 
 
-async def config(tui, root, bot, peer):
+async def config(tui, root, bot, peer, *, display=None):
     await tui.select("添加机器人")
     await tui.wait("输入一个数字后按 Enter")
     tui.text("3")
@@ -98,7 +98,7 @@ async def config(tui, root, bot, peer):
         # Only submit once the no-echo author prompt is attached to the PTY.
         await asyncio.sleep(.08)
         tui.text(answer)
-    await tui.wait(label(bot))
+    await tui.wait(display or label(bot))
     item = next(path for path in root.rglob("settings.json")
                 if json.loads(path.read_bytes()).get("bot_id") == bot)
     state = json.loads(item.read_bytes())
@@ -338,9 +338,10 @@ async def exercise(root, opts):
                 api(base, "/api/tasks", {"instance":"local","task":"cleanup"})
                 rows = api(base, f"/api/instances/local/plugin-management/{PKG}")["rows"]
                 for i,row in enumerate(rows):
-                    if any(a["id"]=="stop" for a in row["actions"]):
-                        api(base,"/api/tasks/local/cleanup/commands",{"id":f"cleanup-{i}",
-                            "name":f"{PKG}::wecom-bot.manage","input":{"operation":"stop","bot_key":row["key"]}})
+                    for action in row["actions"]:
+                        if action["id"] == "stop":
+                            api(base,"/api/tasks/local/cleanup/commands",{"id":f"cleanup-{i}",
+                                "name":action["name"],"input":action["input"]})
             except (OSError, KeyError):
                 pass
         if screen:

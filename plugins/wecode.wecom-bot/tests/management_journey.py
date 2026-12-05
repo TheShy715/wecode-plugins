@@ -53,7 +53,7 @@ async def journey(root, opts):
             native.shot(opts.out, window, label, opts.theme or "terminal default", label, "Terminal.app attached to isolated live WeCode TUI")
 
     try:
-        app, profile, _, _, base = binary_setup(root, opts.fixture_bin, launcher, model, port, env, seed=False)
+        app, profile, _, seal, base = binary_setup(root, opts.fixture_bin, launcher, model, port, env, seed=False)
         screen = Tui(root, launcher, profile, env)
         await screen.wait("Ctrl+J")
         await open_plugins(screen)
@@ -121,6 +121,12 @@ async def journey(root, opts):
         await screen.select("停止")
         await peer.wait(lambda: peer.active is None, "stopped")
         await screen.wait("解绑")
+        if opts.check_pairing_selection:
+            panel_route = f"/api/instances/local/plugin-management/{PKG}"
+            placed = api(base, panel_route)["rows"]
+            new_name = "项目助手"
+            prior, = [row for row in placed if row["label"] == new_name]
+            assert all(action["input"]["connection_ref"] == prior["key"] for action in prior["actions"])
         capture("record-detail")
         await screen.select("解绑")
         await screen.wait("确定解绑吗")
@@ -139,11 +145,96 @@ async def journey(root, opts):
         screen.keys("Enter")
         await screen.wait("已解绑")
         assert not path.exists() and first.read_bytes() == first_bytes
-        assert any("本机设置" in row for row in screen.screen().splitlines())
-        screen.keys("Escape")
-        await screen.wait("Tab 详情")
-        assert any("项目助手" in row and "已解绑" in row for row in screen.screen().splitlines())
+        # A retired row clears the old detail and focus in the production TUI.
+        # The visible Add action identifies the list even before navigating it.
+        retained = await screen.wait("添加机器人")
+        assert any("项目助手" in row and "已解绑" in row for row in retained.splitlines()), retained
+        assert not any(row.lstrip().startswith("›") for row in retained.splitlines()), retained
+        capture("after-unbind")
         assert any("机器人 1" in row and "已停止" in row for row in screen.screen().splitlines())
+        pairing = None
+        if opts.check_pairing_selection:
+            # This is a second normal private setup of the same synthetic ID.
+            # The prior inputs are genuine product selections, not secret values or
+            # simulated package revisions. Only the current (protected) author runs.
+            await config(screen, root, peer.bot, port, display=new_name)
+            latest, = [row for row in api(base, panel_route)["rows"] if row["label"] == new_name]
+            assert latest["key"] != prior["key"] and latest["status"] == "已停止"
+            assert path.is_file() and first.read_bytes() == first_bytes
+            observed = (path.parent, first.parent)
+            def snapshot():
+                kept = ("settings.json", "name.json", "desired.json", "events.sqlite")
+                return {base / name: sha(base / name) if (base / name).is_file() else None
+                        for base in observed for name in kept}
+            before_pair = snapshot()
+            subscriptions = peer.auths
+            api(base, "/api/tasks", {"instance":"local","task":"pairing-selection"})
+            run_command = "/api/tasks/local/pairing-selection/commands"
+
+            def command(op, sequence, fields):
+                return api(base, run_command, {"id":f"pairing-{sequence}",
+                    "name":f"{PKG}::wecom-bot.manage", "input":{"operation":op, **fields}})
+
+            for i, op in enumerate(("start", "stop", "rename", "unbind")):
+                fields = {"connection_ref":prior["key"]}
+                if op == "rename":
+                    fields["name"] = "过期选择不得改名"
+                refused = command(op, i, fields)
+                assert refused["status"] == "failed" and "连接已变化" in refused["message"], refused
+            bare = command("unbind", 4, {})
+            assert bare["status"] == "failed", bare
+            assert snapshot() == before_pair
+            await screen.select(new_name, key="Tab")
+            await screen.select("启动")
+            await peer.wait(lambda: peer.active is not None and peer.auths == subscriptions + 1, "current pairing is online")
+            await screen.wait("停止")
+            connection = peer.active
+            replaced_bytes = path.read_bytes()
+            desired = path.parent / "desired.json"
+            desired_sha = sha(desired)
+            # Simulate the former writer's ordinary atomic v1 replacement, never its old
+            # management implementation. The exact synthetic JSON remains the same.
+            replacement = path.with_name(".fixture-prior-author-settings")
+            with replacement.open("xb") as file:
+                replacement.chmod(0o600)
+                file.write(replaced_bytes)
+                file.flush()
+                os.fsync(file.fileno())
+            os.replace(replacement, path)
+            assert path.read_bytes() == replaced_bytes
+            legacy, = [row for row in api(base, panel_route)["rows"] if row["label"] == new_name]
+            pending, = legacy["actions"]
+            assert pending["id"] == "confirm_current" and legacy["status"] == "在线"
+            assert legacy["key"] != latest["key"]
+            affected = snapshot()
+            for i, target in enumerate((latest["key"], legacy["key"]), 5):
+                refused = command("stop", i, {"connection_ref": target})
+                assert refused["status"] == "failed" and "连接已变化" in refused["message"], refused
+            assert snapshot() == affected and peer.active is connection
+            await screen.wait("添加机器人")
+            await screen.select(new_name, key="Tab")
+            await screen.select("确认现有连接")
+            await screen.wait("添加机器人")
+            adopted, = [row for row in api(base, panel_route)["rows"] if row["label"] == new_name]
+            assert adopted["key"] not in (prior["key"], latest["key"], legacy["key"])
+            assert adopted["status"] == "在线"
+            repeat = command("confirm_current", 7, {"connection_ref": legacy["key"]})
+            assert repeat["status"] == "failed"
+            assert [row["key"] for row in api(base, panel_route)["rows"] if row["label"] == new_name] == [adopted["key"]]
+            assert snapshot() == affected and sha(desired) == desired_sha
+            assert peer.active is connection and peer.auths == subscriptions + 1
+            await screen.select(new_name, key="Tab")
+            await screen.select("停止")
+            await peer.wait(lambda: peer.active is None, "current pairing stopped")
+            screen.keys("Escape")
+            await screen.wait("Tab 详情")
+            pairing = {"retiredActionsRefused": 4, "missingSelectionRefused": True,
+                       "zeroSettingsOrHistoryChangesBeforeCurrentAction": True,
+                       "reselectedConnectionStartedAndStopped": True,
+                       "oldStyleSameBytesReplacementRetiredReference": True,
+                       "runningSocketAndDesiredPreservedBeforeAndAfterConfirmation": True,
+                       "additionalConfirmationDidNotRemint": True,
+                       "unrelatedCredentialUnchanged": first.read_bytes() == first_bytes}
         if opts.check_unreadable:
             await screen.select("机器人 1", key="Tab")
             await screen.wait("等待首次消息")
@@ -159,7 +250,8 @@ async def journey(root, opts):
             assert ledger.read_bytes() == b"fixture unreadable history"
             screen.keys("Escape")
             await screen.wait("Tab 详情")
-            assert any("项目助手" in row and "已解绑" in row for row in screen.screen().splitlines())
+            status = "已停止" if pairing else "已解绑"
+            assert any("项目助手" in row and status in row for row in screen.screen().splitlines())
         if window:
             # Detach only the isolated window observer, never the fixture's runner.
             clients = screen.mux("list-clients","-F","#{client_tty}").splitlines()
@@ -178,9 +270,10 @@ async def journey(root, opts):
         closed = True
         assert model.posts == 0, "read-only management unexpectedly sent a model request"
         return {"hostAppSha256":sha(app), "hostTuiSha256":sha(app.parent/"wecode-tui"),
-                "fixturePluginSha256":sha(opts.fixture_bin), "add":2, "focusKey":"Tab",
+                "fixturePluginSha256":sha(opts.fixture_bin), "installedSeal":seal, "add":2, "focusKey":"Tab",
                 "renamed":"项目助手", "cancelPreservedCredential":True, "confirmedRemovedOnlySelectedCredential":True,
                 "dimensions": [[120,36],[44,16]], "screens": states, "nativeWindowsCaptured": bool(opts.native),
+                "pairingSelection":pairing,
                 "unreadableHistoryNegativeControl":opts.check_unreadable,
                 "damagedSlotPreservedHealthyConnectionAndIndependentRestart":opts.check_slot_isolation,
                 "theme":opts.theme or "terminal default", "actualWeComAccount":False,"modelCalls":model.posts}
@@ -192,9 +285,10 @@ async def journey(root, opts):
                 api(base, "/api/tasks", {"instance":"local","task":"cleanup"})
                 rows=api(base, f"/api/instances/local/plugin-management/{PKG}")["rows"]
                 for i, row in enumerate(rows):
-                    if any(a["id"]=="stop" for a in row["actions"]):
-                        api(base,"/api/tasks/local/cleanup/commands",{"id":f"cleanup-{i}",
-                            "name":f"{PKG}::wecom-bot.manage","input":{"operation":"stop","bot_key":row["key"]}})
+                    for action in row["actions"]:
+                        if action["id"] == "stop":
+                            api(base,"/api/tasks/local/cleanup/commands",{"id":f"cleanup-{i}",
+                                "name":action["name"],"input":action["input"]})
             except (OSError, KeyError):
                 pass
         if screen:
@@ -211,6 +305,7 @@ if __name__ == "__main__":
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--check-slot-isolation", action="store_true", help="test damaged slot isolation with an online synthetic sibling")
     p.add_argument("--check-unreadable", action="store_true", help="inject a broken test history after normal operations")
+    p.add_argument("--check-pairing-selection", action="store_true", help="ensure only the current synthetic pair accepts management operations")
     p.add_argument("--theme", choices=["dark","light"], help="optional existing user theme override; leave unset for normal startup")
     p.add_argument("--native", type=Path, help="optional WeCode experiments/terminal directory containing capture helpers")
     opts=p.parse_args(); opts.out.mkdir(parents=True,exist_ok=True)

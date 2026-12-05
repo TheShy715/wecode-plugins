@@ -14,6 +14,7 @@ import subprocess
 import tempfile
 import threading
 
+from installed import confirm_seeded_connections, management_input
 from installed import (BOT, DUMMY, MEMBER, MEDIA, PKG, TILE, TILE_SHA, Synthetic,
                        api, binary_setup, dumped, serve_tls, sha, tile_receipt, write)
 from native_panel import Tui, label, open_plugins
@@ -93,12 +94,13 @@ async def run(root, opts):
             await choose(tui,project)
         assert accepted(root)[0][1] == str(project.resolve())
         api(base,"/api/tasks",{"instance":"local","task":"bot-management"})
+        confirm_seeded_connections(base, "bot-management")
         seq = 0
         def manage(op,bot=None):
             nonlocal seq
             seq += 1
             r = api(base,"/api/tasks/local/bot-management/commands",
-                {"id":f"media-{seq}","name":PKG+"::wecom-bot."+op,"input":({"bot_key":bot} if bot else {})})
+                {"id":f"media-{seq}","name":PKG+"::wecom-bot."+op,"input":management_input(manage,op,bot)})
             assert r["status"]=="succeeded", r
             return r["value"]
         started = True

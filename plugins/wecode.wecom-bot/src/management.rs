@@ -158,16 +158,24 @@ fn outcome(state: &StateDir, request: &Value) -> Value {
     } else {
         return invalid_action();
     };
-    let Some(op @ ("list" | "status" | "start" | "stop" | "rename" | "unbind")) = op else {
+    let Some(op @ ("list" | "status" | "start" | "stop" | "rename" | "unbind" | "confirm_current")) =
+        op
+    else {
         return invalid_action();
     };
+    if op == "confirm_current" && request["method"] != "command.run" {
+        return invalid_action();
+    }
     if !input.is_null()
         && !input.as_object().is_some_and(|fields| {
             fields.iter().all(|(name, value)| match name.as_str() {
                 "operation" => value.as_str() == Some(op),
-                "bot_key" => {
-                    matches!(op, "status" | "start" | "stop" | "rename" | "unbind")
-                        && value.as_str().is_some_and(|s| s.len() <= 71)
+                "bot_key" => op == "status" && value.as_str().is_some_and(|s| s.len() <= 71),
+                "connection_ref" => {
+                    matches!(
+                        op,
+                        "start" | "stop" | "rename" | "unbind" | "confirm_current"
+                    ) && value.as_str().is_some_and(|s| s.len() <= 128)
                 }
                 "name" => op == "rename" && value.as_str().is_some(),
                 _ => false,
@@ -177,8 +185,13 @@ fn outcome(state: &StateDir, request: &Value) -> Value {
         return invalid_action();
     }
     let manager = Manager::new(state.clone());
+    let target = if op == "status" {
+        input["bot_key"].as_str()
+    } else {
+        input["connection_ref"].as_str()
+    };
     if op == "start"
-        && input["bot_key"].is_null()
+        && target.is_none()
         && manager
             .list()
             .ok()
@@ -187,7 +200,7 @@ fn outcome(state: &StateDir, request: &Value) -> Value {
     {
         return json!({"status":"failed","code":"setup_required","message":"请先在本机添加机器人。不要把 Bot Secret 发送到聊天。"});
     }
-    match manager.call(op, input["bot_key"].as_str(), input["name"].as_str()) {
+    match manager.call(op, target, input["name"].as_str()) {
         Ok(Some(value)) => json!({"status":"succeeded","value":value}),
         Ok(None) => {
             json!({"status":"failed","code":"bot_required","message":"请先在机器人列表中选择要操作的机器人。"})

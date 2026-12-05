@@ -18,6 +18,7 @@ from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import ProxyHandler, Request, build_opener
 
+from installed import confirm_seeded_connections, management_input
 from installed import BOT, DUMMY, MEMBER, PKG, Synthetic, api, binary_setup, dumped, sha, write
 from native_panel import Tui, label, open_plugins
 import ordinary_memory as memory
@@ -270,12 +271,13 @@ async def run(root, args):
         await tui.wait(label(BOT,legacy=True)); await choose(tui,project)
         assert accepted(root)[0][1] == str(project.resolve())
         api(base,"/api/tasks",{"instance":"local","task":"bot-management"})
+        confirm_seeded_connections(base, "bot-management")
         sequence = 0
         def manage(op):
             nonlocal sequence
             sequence += 1
             response = api(base,"/api/tasks/local/bot-management/commands",dict(
-                id=f"capability-{sequence}",name=PKG+"::wecom-bot."+op,input={}))
+                id=f"capability-{sequence}",name=PKG+"::wecom-bot."+op,input=management_input(manage,op)))
             assert response["status"]=="succeeded",response
             return response["value"]
         started=True

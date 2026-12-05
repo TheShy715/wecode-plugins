@@ -190,15 +190,68 @@ impl StateDir {
     }
 
     pub(crate) fn write<T: Serialize>(&self, name: &str, value: &T) -> io::Result<()> {
+        let prepared = self.prepare_json(value, |_| Ok(()))?;
+        self.publish_json(name, prepared)?;
+        self.sync_directory()
+    }
+
+    pub(crate) fn prepare_json<T: Serialize>(
+        &self,
+        value: &T,
+        metadata: impl FnOnce(&File) -> io::Result<()>,
+    ) -> io::Result<tempfile::NamedTempFile> {
         let mut tmp = tempfile::NamedTempFile::new_in(&self.0)?;
         serde_json::to_writer(&mut tmp, value)
             .map_err(|_| invalid("failed to encode private state"))?;
         tmp.flush()?;
+        metadata(tmp.as_file())?;
         tmp.as_file().sync_all()?;
-        tmp.persist(self.0.join(name)).map_err(|e| e.error)?;
+        Ok(tmp)
+    }
+
+    pub(crate) fn publish_json(
+        &self,
+        name: &str,
+        prepared: tempfile::NamedTempFile,
+    ) -> io::Result<()> {
+        prepared
+            .persist(self.0.join(name))
+            .map(drop)
+            .map_err(|e| e.error)
+    }
+
+    pub(crate) fn sync_directory(&self) -> io::Result<()> {
         #[cfg(unix)]
         File::open(&self.0)?.sync_all()?;
         Ok(())
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn open_settings_file(&self) -> io::Result<File> {
+        use std::os::unix::fs::OpenOptionsExt;
+        // Pairing metadata is read or written through this opened descriptor.
+        // Validate its actual object, not a prior lookup of the path.
+        let file = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(self.0.join(self.settings_name()))?;
+        Self::private_settings_metadata(&file)?;
+        Ok(file)
+    }
+
+    #[cfg(not(unix))]
+    pub(crate) fn open_settings_file(&self) -> io::Result<File> {
+        Err(io::Error::from(io::ErrorKind::Unsupported))
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn private_settings_metadata(file: &File) -> io::Result<fs::Metadata> {
+        use std::os::unix::fs::MetadataExt;
+        let metadata = file.metadata()?;
+        if !metadata.is_file() || metadata.mode() & 0o077 != 0 {
+            return Err(invalid("settings descriptor is not a private regular file"));
+        }
+        Ok(metadata)
     }
 
     pub(crate) fn legacy(&self) -> Self {
@@ -461,5 +514,35 @@ impl StateDir {
         Ok(self
             .read::<StopRequest>("stop.json")?
             .is_some_and(|stop| stop.id == id))
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn pairing_rejects_current_permissions_on_the_open_settings_descriptor() {
+        let root = tempfile::tempdir().unwrap();
+        fs::set_permissions(root.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        let state = StateDir::open(root.path()).unwrap();
+        state.write(SETTINGS, &"private synthetic bytes").unwrap();
+        let file = state.open_settings_file().unwrap();
+        let original = fs::read(state.path().join(SETTINGS)).unwrap();
+        file.set_permissions(fs::Permissions::from_mode(0o640))
+            .unwrap();
+        assert_eq!(
+            StateDir::private_settings_metadata(&file)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::InvalidData
+        );
+        assert!(state.open_settings_file().is_err());
+        file.set_permissions(fs::Permissions::from_mode(0o600))
+            .unwrap();
+        assert!(StateDir::private_settings_metadata(&file).is_ok());
+        assert!(state.open_settings_file().is_ok());
+        assert_eq!(fs::read(state.path().join(SETTINGS)).unwrap(), original);
     }
 }

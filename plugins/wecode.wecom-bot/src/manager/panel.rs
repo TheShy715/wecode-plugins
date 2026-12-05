@@ -10,6 +10,10 @@ pub(super) fn unavailable(key: &str, name: &str) -> Value {
 
 impl Bot {
     pub(super) fn panel_row(&self) -> io::Result<Value> {
+        self.pairing_view(|reference| self.panel_row_for(reference))
+    }
+
+    fn panel_row_for(&self, reference: &str) -> io::Result<Value> {
         let status = self.status()?;
         let configured = status["configured"] == true;
         let running = status["running"] == true;
@@ -24,7 +28,12 @@ impl Bot {
             (_, _, true) => "正在连接",
             _ => "已停止",
         };
-        let actions: &[&str] = if !configured || running && !wanted {
+        let confirmed = super::pairing::key(reference, false).is_some();
+        let actions: &[&str] = if !configured {
+            &[]
+        } else if !confirmed {
+            &["confirm_current"]
+        } else if running && !wanted {
             &[]
         } else if wanted {
             &["stop", "rename"]
@@ -51,6 +60,7 @@ impl Bot {
             let project =
                 workspace.map_or_else(|| "未绑定工作区".into(), |p| format!("工作区：{p}"));
             let next = match (phase, sessions.is_empty()) {
+                _ if !confirmed => "确认现有连接后可管理，无需重新配对。",
                 ("认证失败", _) => "请停止并重新绑定凭据。",
                 ("连接被替换", _) => "请先关闭其他使用同一机器人的连接。",
                 _ if status["sessions_unavailable"] == true => {
@@ -62,7 +72,7 @@ impl Bot {
             format!("{project} · {next}")
         };
         Ok(
-            json!({"key":self.key,"label":status["name"],"status":phase,"online":phase=="在线","detail":detail,"actions":actions,"sessions":sessions}),
+            json!({"key":reference,"label":status["name"],"status":phase,"online":phase=="在线","detail":detail,"actions":actions,"sessions":sessions}),
         )
     }
 }

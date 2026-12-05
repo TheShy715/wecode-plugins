@@ -1,1 +1,1 @@
-{"format":2,"actions":[{"command":"wecom-bot.manage","title":"企微机器人","fields":[{"type":"choice","name":"operation","label":"操作","choices":["status","start","stop"]}],"status":{"label":"最近一次查询的连接状态","field":"phase"}}]}
+{"format":2,"actions":[{"command":"wecom-bot.manage","title":"企微机器人","fields":[{"type":"choice","name":"operation","label":"操作","choices":["status"]}],"status":{"label":"最近一次查询的连接状态","field":"phase"}}]}

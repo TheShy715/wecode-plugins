@@ -37,7 +37,8 @@ assert panel["format"] == 1 and any(
     command["name"] == panel["command"] and command["service"] == panel["service"]
     for command in commands
 )
-assert [action["id"] for action in panel["actions"]] == ["start", "stop", "rename", "unbind"]
+assert panel["key_field"] == "connection_ref"
+assert [action["id"] for action in panel["actions"]] == ["confirm_current", "start", "stop", "rename", "unbind"]
 assert next(a for a in panel["actions"] if a["id"] == "unbind")["confirm"].strip()
 assert json.loads((package / "local-web-setup.json").read_bytes()) == {"format": 1}
 assert "tokio-tungstenite" in (package / "THIRD-PARTY-NOTICES.txt").read_text(encoding="utf-8")

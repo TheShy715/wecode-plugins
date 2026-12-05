@@ -4,9 +4,10 @@
   "command": "wecom-bot.manage",
   "title": "企微机器人",
   "setup_label": "添加机器人 / 设置工作区",
-  "key_field": "bot_key",
+  "key_field": "connection_ref",
   "operation_field": "operation",
   "actions": [
+    { "id": "confirm_current", "label": "确认现有连接" },
     { "id": "start", "label": "启动" },
     { "id": "stop", "label": "停止" },
     { "id": "rename", "label": "重命名", "field": { "key": "name", "label": "新名称" } },

@@ -19,6 +19,7 @@ from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import ProxyHandler, Request, build_opener
 
+from installed import confirm_seeded_connections, management_input
 from installed import BOT, DUMMY, MEMBER, PKG, api, binary_setup, dumped, sha, write
 from native_panel import Tui, open_plugins
 from operator_delivery_peer import OperatorPeer
@@ -119,12 +120,17 @@ async def exercise(root, opts):
         assert len({grant[2] for grant in grants}) == 2
         api(base, "/api/tasks", {"instance": "local", "task": "two-bot-operator-test"})
 
+        confirm_seeded_connections(base, "two-bot-operator-test")
         async def manage(op, bot):
-            result = await asyncio.to_thread(api, base, "/api/tasks/local/two-bot-operator-test/commands",
-                          {"id": str(uuid.uuid4()), "name": PKG + "::wecom-bot." + op,
-                           "input": {"bot_key": bot_key(bot)}})
-            assert result["status"] == "succeeded", (op, result)
-            return result["value"]
+            def command(operation, fields=None):
+                result = api(base, "/api/tasks/local/two-bot-operator-test/commands",
+                             {"id": str(uuid.uuid4()), "name": PKG + "::wecom-bot." + operation,
+                              "input": fields or {}})
+                assert result["status"] == "succeeded", (operation, result)
+                return result["value"]
+            return await asyncio.to_thread(
+                lambda: command(op, management_input(command, op, bot_key(bot)))
+            )
 
         for (bot, _, _), peer in zip(fixtures, pairs, strict=True):
             assert (await manage("start", bot))["start_requested"]

@@ -15,6 +15,7 @@ import subprocess
 import tempfile
 import threading
 
+from installed import row_target
 from installed import BOT, DUMMY, MEMBER, Synthetic, dumped, sha
 from notifications import Host
 
@@ -32,9 +33,14 @@ def env(state):
 
 
 def call(exe, state, op, **fields):
+    method, arguments = "wecom_bot_manage", {"operation": op, **fields}
+    if op == "panel":
+        method, arguments = "management.list", {}
+    elif op == "confirm_current":
+        method, arguments = "command.run", {"package": PACKAGE, "command": "wecom-bot.manage", "input": arguments}
     req = {"version": 1, "message": {"kind": "call", "request": {
         "address": {"provider": provider("wecom.bot.management"), "call": {"invocation": op}},
-        "method": "wecom_bot_manage", "arguments": {"operation": op, **fields}}}}
+        "method": method, "arguments": arguments}}}
     reply = subprocess.run([exe], input=dumped(req) + "\n", text=True,
                            env=env(state), capture_output=True, check=True, timeout=5)
     assert DUMMY not in reply.stdout + reply.stderr
@@ -60,6 +66,17 @@ async def end(proc):
     proc.stdin.close()
     await asyncio.wait_for(proc.wait(), 8)
     assert proc.returncode == 0
+
+
+def confirm_legacy(exe, state, row):
+    if row.get("management_confirmation_required"):
+        view = call(exe, state, "panel")["value"]
+        pending, = [r for r in view["rows"] if "confirm_current" in r["actions"]
+                    and r["key"].startswith(row["bot_key"] + ".")]
+        assert call(exe, state, "confirm_current", connection_ref=pending["key"])["status"] == "succeeded"
+        row, = [r for r in call(exe, state, "list")["value"]["bots"]
+                if r["bot_key"] == row["bot_key"]]
+    return row
 
 
 def ledger(db):
@@ -98,10 +115,11 @@ async def exercise(old, current, current_version, state):
             rows = call(current, state, "list")["value"]["bots"]
             assert len(rows) == 1 and rows[0]["sessions"] == expected_ref
             return rows[0]
-        bot = row()["bot_key"]
-        assert row()["start_requested"]
+        connection = confirm_legacy(current, state, row())
+        bot = connection["bot_key"]
+        assert connection["start_requested"]
         # Current author must not take the incumbent runner's lease.
-        assert call(current, state, "rename", bot_key=bot, name="同一台机器人")["status"] == "failed"
+        assert call(current, state, "rename", **row_target(connection, "rename"), name="同一台机器人")["status"] == "failed"
         assert settings.is_file() and not (state / "legacy-settings.json").exists()
         await end(proc)
         proc = None
@@ -109,7 +127,7 @@ async def exercise(old, current, current_version, state):
         before = sha(db)
         db_size = db.stat().st_size
         settings_hash = sha(settings)
-        assert row()["start_requested"] and call(current, state, "rename", bot_key=bot,
+        assert row()["start_requested"] and call(current, state, "rename", **row_target(connection, "rename"),
                                                   name="同一台机器人")["status"] == "succeeded"
         assert not settings.exists() and sha(state / "legacy-settings.json") == settings_hash
         assert row()["bot_key"] == bot and row()["name"] == "同一台机器人" and row()["start_requested"]
@@ -150,7 +168,7 @@ async def exercise(old, current, current_version, state):
         assert host.sends == 1 and not peer.posts.get("req-duplicate") and peer.error is None
         await end(proc)
         proc = None
-        assert call(current, state, "stop", bot_key=bot)["value"]["start_requested"] is False
+        assert call(current, state, "stop", **row_target(connection, "stop"))["value"]["start_requested"] is False
         assert not (state / "background.enabled").exists() and row()["sessions"] == expected_ref
         return {"oldBinarySha256": sha(old), "candidateBinarySha256": sha(current),
                 "oldVersion": "0.1.2", "candidateVersion": current_version, "oldCommit": "b79b150bbe555aab8c7f88cb3cc639b338b59e43",

@@ -9,19 +9,19 @@
     },
     {
       "name": "wecom-bot.start",
-      "description": "启动已经添加的企微机器人。首次在本机 WeCode 中打开 /plugins → 企微机器人 → 添加机器人。",
+      "description": "启动已经添加的企微机器人。使用列表返回的 connection_ref，或直接在 /plugins 操作。",
       "service": "wecom.bot.management",
       "api_major": 1
     },
     {
       "name": "wecom-bot.stop",
-      "description": "请求停止当前受管企微机器人的新消息接纳与投递。",
+      "description": "请求停止选中的企微机器人。使用列表返回的 connection_ref，或直接在 /plugins 操作。",
       "service": "wecom.bot.management",
       "api_major": 1
     },
     {
       "name": "wecom-bot.manage",
-      "description": "列表、查看状态、启动、停止或重命名指定机器人。",
+      "description": "查询列表与状态，或对列表中选定的连接执行启动、停止、重命名、解绑。",
       "service": "wecom.bot.management",
       "api_major": 1
     },

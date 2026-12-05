@@ -4,6 +4,7 @@
 mod browser_setup;
 mod lifecycle;
 mod media;
+mod pairing;
 mod panel;
 mod workspace;
 
@@ -99,6 +100,7 @@ impl Bot {
         v["name"] = json!(self.label()?);
         v["start_requested"] = json!(self.desired()?.is_some());
         if !self.state.configured()? {
+            v["configured"] = json!(false);
             v["phase"] = json!("authorization_required");
             v["sessions"] = json!([]);
             return Ok(v);
@@ -359,9 +361,10 @@ impl Manager {
         let slots = self.slots()?;
         if let Some(slot) = slots.iter().find(|bot| bot.key == key) {
             let _worker = slot.state.acquire_runner()?;
+            let prepared = pairing::prepare(&slot.state, &settings)?;
             slot.state.clear_file_policy()?;
             permission.record(&slot.state, &settings)?;
-            slot.state.write(slot.state.settings_name(), &settings)?;
+            pairing::publish(&slot.state, prepared)?;
             return Ok(slot.clone());
         }
         // Assign a stable human label on creation, not on refresh (or from the secret/ID).
@@ -394,13 +397,16 @@ impl Manager {
             fs::set_permissions(staging.path(), fs::Permissions::from_mode(0o700))?;
         }
         let state = StateDir::open(staging.path())?;
+        let prepared = pairing::prepare(&state, &settings)?;
         permission.record(&state, &settings)?;
-        state.write("settings.json", &settings)?;
+        pairing::publish(&state, prepared)?;
         state.write("name.json", &label)?;
         let target = directory.path().join(key);
         fs::rename(staging.path(), &target)?;
-        File::open(directory.path())?.sync_all()?;
-        Bot::from_state(StateDir::open(&target)?, false)
+        pairing::settle_publication(directory.sync_directory())?;
+        pairing::settle_publication(
+            StateDir::open(&target).and_then(|state| Bot::from_state(state, false)),
+        )
     }
 
     pub fn list(&self) -> io::Result<Value> {
@@ -412,7 +418,18 @@ impl Manager {
             Ok(())
         })?;
         for bot in bots {
-            entries.push(bot.status().unwrap_or_else(|_| unavailable(&bot.key)));
+            let status = bot.pairing_view(|reference| {
+                let mut status = bot.status()?;
+                if status["configured"] == true {
+                    if pairing::key(reference, false).is_some() {
+                        status["connection_ref"] = json!(reference);
+                    } else {
+                        status["management_confirmation_required"] = json!(true);
+                    }
+                }
+                Ok(status)
+            });
+            entries.push(status.unwrap_or_else(|_| unavailable(&bot.key)));
         }
         entries.sort_by(|a, b| a["bot_key"].as_str().cmp(&b["bot_key"].as_str()));
         entries.dedup_by(|a, b| a["bot_key"] == b["bot_key"]);
@@ -447,38 +464,52 @@ impl Manager {
         if op == "list" {
             return self.list().map(Some);
         }
-        let _write = if op == "status" {
-            None
-        } else {
-            Some(self.lock()?)
-        };
-        let mut bots = self.slots_for_target(target)?;
-        let Some(key) = target
-            .or_else(|| {
-                if bots.len() == 1 {
-                    Some(bots[0].key.as_str())
-                } else {
-                    None
+        if op == "status" {
+            let bots = self.slots_for_target(target)?;
+            let bot = match (target, bots.as_slice()) {
+                (Some(key), _) => bots.iter().find(|bot| bot.key == key),
+                (None, [one]) => Some(one),
+                (None, []) => {
+                    return Ok(Some(
+                        json!({"configured":false,"running":false,"phase":"offline","start_requested":false}),
+                    ));
                 }
-            })
-            .map(str::to_owned)
-        else {
-            if bots.is_empty() && op == "status" {
-                return Ok(Some(
-                    json!({"configured":false,"running":false,"phase":"offline","start_requested":false}),
-                ));
-            }
-            return Ok(None);
-        };
-        if op != "status" && bots.iter().any(|bot| bot.key == key) {
-            self.migrate()?;
-            bots = self.slots_for_target(target)?;
+                (None, _) => None,
+            };
+            return bot.map(Bot::status).transpose();
         }
-        let Some(bot) = bots.iter().find(|bot| bot.key == key) else {
+        if !matches!(
+            op,
+            "start" | "stop" | "rename" | "unbind" | "confirm_current"
+        ) {
             return Ok(None);
+        }
+        let reference =
+            target.ok_or_else(|| setup::error("请先从机器人列表选择要操作的连接。未执行操作。"))?;
+        let confirm = op == "confirm_current";
+        let key = pairing::key(reference, confirm).ok_or_else(pairing::changed)?;
+        let label = if op == "rename" {
+            let label = label.unwrap_or_default().trim();
+            if label.is_empty() || label.len() > 120 || label.chars().any(char::is_control) {
+                return Err(setup::error("名称必须为 1–120 字节，不能含控制字符。"));
+            }
+            label
+        } else {
+            ""
         };
+        let _write = self.lock()?;
+        let mut bots = self.slots_for_target(Some(key))?;
+        let mut bot = pairing::selected(&bots, key, reference)?;
+        if confirm {
+            pairing::confirm(bot, reference)?;
+            return bot.status().map(Some);
+        }
+        if bot.legacy_unmigrated {
+            self.migrate()?;
+            bots = self.slots_for_target(Some(key))?;
+            bot = pairing::selected(&bots, key, reference)?;
+        }
         let value = match op {
-            "status" => bot.status()?,
             "start" => {
                 // A missing/invalid credential is never a keepalive.
                 drop(bot.state.settings()?);
@@ -496,24 +527,18 @@ impl Manager {
                 status["background_disabled"] = json!(true);
                 status
             }
-            "unbind" if target.is_some() => {
+            "unbind" => {
                 if bot.desired()?.is_some() {
                     return Err(setup::error("请先停止该机器人再解绑。"));
                 }
                 let worker = bot.state.acquire_runner()?;
                 bot.state.clear_file_policy()?;
-                if bot.state.configured()? {
-                    fs::remove_file(bot.state.path().join(bot.state.settings_name()))?;
-                    File::open(bot.state.path())?.sync_all()?;
-                }
+                fs::remove_file(bot.state.path().join(bot.state.settings_name()))?;
+                File::open(bot.state.path())?.sync_all()?;
                 drop(worker);
                 bot.status()?
             }
             "rename" => {
-                let label = label.unwrap_or_default().trim();
-                if label.is_empty() || label.len() > 120 || label.chars().any(char::is_control) {
-                    return Err(setup::error("名称必须为 1–120 字节，不能含控制字符。"));
-                }
                 bot.state.write("name.json", &label)?;
                 bot.status()?
             }
@@ -555,6 +580,8 @@ mod tests {
         .unwrap();
         let before = manager.list().unwrap();
         let key = before["bots"][0]["bot_key"].as_str().unwrap();
+        assert!(before["bots"][0]["connection_ref"].is_null());
+        assert_eq!(before["bots"][0]["management_confirmation_required"], true);
         assert_eq!(before["bots"][0]["start_requested"], true);
         // A refresh alone never migrates or starts the author.
         assert!(manager.0.configured().unwrap());
@@ -574,6 +601,30 @@ mod tests {
             true
         );
         assert!(manager.add(settings("fixture-legacy")).is_err());
+        let old = manager
+            .slots_for_target(Some(key))
+            .unwrap()
+            .into_iter()
+            .find(|bot| bot.key == key)
+            .unwrap();
+        let confirm = old.connection_ref().unwrap();
+        assert!(confirm.contains(".confirm-"));
+        let previous = fs::read(old.state.path().join(old.state.settings_name())).unwrap();
+        manager
+            .call("confirm_current", Some(&confirm), None)
+            .unwrap();
+        assert_eq!(
+            fs::read(old.state.path().join(old.state.settings_name())).unwrap(),
+            previous
+        );
+        let legacy_reference = old.connection_ref().unwrap();
+        assert_eq!(
+            manager
+                .call("rename", Some(&legacy_reference), Some("原连接"))
+                .unwrap()
+                .unwrap()["name"],
+            "原连接"
+        );
         assert!(
             !manager
                 .list()
@@ -588,13 +639,15 @@ mod tests {
         let (_root, m) = fixture();
         let a = m.add(settings("fixture-a")).unwrap();
         let b = m.add(settings("fixture-b")).unwrap();
+        let a_ref = a.connection_ref().unwrap();
+        let b_ref = b.connection_ref().unwrap();
         assert_eq!(a.label().unwrap(), "机器人 1");
         assert_eq!(b.label().unwrap(), "机器人 2");
         fs::write(a.state.path().join("run.json"), b"invalid").unwrap();
         let panel = m.panel().unwrap();
         let rows = panel["rows"].as_array().unwrap();
         let bad = rows.iter().find(|r| r["key"] == a.key).unwrap();
-        let good = rows.iter().find(|r| r["key"] == b.key).unwrap();
+        let good = rows.iter().find(|r| r["key"] == b_ref).unwrap();
         assert_eq!(bad["online"], Value::Null);
         assert_eq!(bad["status"], "状态暂不可用");
         assert_eq!(bad["actions"], json!([]));
@@ -608,14 +661,14 @@ mod tests {
             .unwrap();
         let mixed = m.panel().unwrap();
         assert_eq!(mixed["rows"].as_array().unwrap().len(), 2);
-        assert!(m.call("start", Some(&a.key), None).is_err());
+        assert!(m.call("start", Some(&a_ref), None).is_err());
         assert!(m.call("start", None, None).is_err());
         assert_eq!(
-            m.call("start", Some(&b.key), None).unwrap().unwrap()["start_requested"],
+            m.call("start", Some(&b_ref), None).unwrap().unwrap()["start_requested"],
             true
         );
         assert_eq!(
-            m.call("stop", Some(&b.key), None).unwrap().unwrap()["start_requested"],
+            m.call("stop", Some(&b_ref), None).unwrap().unwrap()["start_requested"],
             false
         );
         assert!(!m.0.background_enabled().unwrap());
@@ -629,7 +682,21 @@ mod tests {
         m.0.write("settings.json", &settings("legacy-user"))
             .unwrap();
         let healthy = m.add(settings("named-user")).unwrap();
+        let healthy_ref = healthy.connection_ref().unwrap();
         let key = bridge::hash("bot", &["legacy-user"]);
+        let legacy = m
+            .slots_for_target(Some(&key))
+            .unwrap()
+            .into_iter()
+            .find(|bot| bot.key == key)
+            .unwrap();
+        m.call(
+            "confirm_current",
+            Some(&legacy.connection_ref().unwrap()),
+            None,
+        )
+        .unwrap();
+        let legacy_ref = legacy.connection_ref().unwrap();
         assert_eq!(
             m.0.read::<String>("legacy-key.json").unwrap().as_deref(),
             Some(key.as_str())
@@ -648,7 +715,7 @@ mod tests {
             );
             assert!(
                 rows.iter()
-                    .any(|r| r["key"] == healthy.key && r["status"] == "已停止")
+                    .any(|r| r["key"] == healthy_ref && r["status"] == "已停止")
             );
             let statuses = m.list().unwrap();
             let bad = statuses["bots"]
@@ -659,20 +726,20 @@ mod tests {
                 .unwrap();
             assert_eq!(bad["phase"], "state_unavailable");
             assert!(bad.get("running").is_none());
-            assert!(m.call("start", Some(&key), None).is_err());
+            assert!(m.call("start", Some(&legacy_ref), None).is_err());
             assert!(m.call("start", None, None).is_err());
             assert!(m.add(settings("replacement")).is_err());
             assert_eq!(
-                m.call("start", Some(&healthy.key), None).unwrap().unwrap()["start_requested"],
+                m.call("start", Some(&healthy_ref), None).unwrap().unwrap()["start_requested"],
                 true
             );
-            m.call("stop", Some(&healthy.key), None).unwrap();
+            m.call("stop", Some(&healthy_ref), None).unwrap();
             assert_eq!(fs::read(&path).unwrap(), bad_bytes);
         }
         // Without a trustworthy catalogue key there is no safe way to isolate the slot.
         m.0.write("legacy-key.json", &"invalid-key").unwrap();
         assert!(m.panel().is_err());
-        assert!(m.call("start", Some(&healthy.key), None).is_err());
+        assert!(m.call("start", Some(&healthy_ref), None).is_err());
         assert!(healthy.desired().unwrap().is_none());
     }
 
@@ -689,8 +756,10 @@ mod tests {
 
         let panel = m.panel().unwrap();
         let rows = panel["rows"].as_array().unwrap();
-        let bad = rows.iter().find(|row| row["key"] == damaged.key).unwrap();
-        let other = rows.iter().find(|row| row["key"] == empty.key).unwrap();
+        let damaged_ref = damaged.connection_ref().unwrap();
+        let empty_ref = empty.connection_ref().unwrap();
+        let bad = rows.iter().find(|row| row["key"] == damaged_ref).unwrap();
+        let other = rows.iter().find(|row| row["key"] == empty_ref).unwrap();
         assert!(
             bad["detail"]
                 .as_str()
@@ -713,39 +782,204 @@ mod tests {
         let (_root, manager) = fixture();
         let a = manager.add(settings("fixture-a")).unwrap();
         let b = manager.add(settings("fixture-b")).unwrap();
-        assert!(manager.call("start", None, None).unwrap().is_none());
-        assert!(
-            manager
-                .call("start", Some("../bots"), None)
-                .unwrap()
-                .is_none()
-        );
-        manager.call("start", Some(&a.key), None).unwrap();
-        manager.call("start", Some(&b.key), None).unwrap();
+        let a_ref = a.connection_ref().unwrap();
+        let b_ref = b.connection_ref().unwrap();
+        assert!(manager.call("start", None, None).is_err());
+        assert!(manager.call("start", Some("../bots"), None).is_err());
+        manager.call("start", Some(&a_ref), None).unwrap();
+        manager.call("start", Some(&b_ref), None).unwrap();
         let b_revision = b.desired().unwrap();
         assert!(manager.0.background_enabled().unwrap());
-        manager.call("stop", Some(&a.key), None).unwrap();
+        manager.call("stop", Some(&a_ref), None).unwrap();
         assert!(manager.0.background_enabled().unwrap());
         assert!(a.desired().unwrap().is_none());
         assert_eq!(b.desired().unwrap(), b_revision);
         manager
-            .call("rename", Some(&b.key), Some("工作机器人"))
+            .call("rename", Some(&b_ref), Some("工作机器人"))
             .unwrap();
         assert_eq!(b.label().unwrap(), "工作机器人");
-        manager.call("stop", Some(&b.key), None).unwrap();
+        manager.call("stop", Some(&b_ref), None).unwrap();
         assert!(!manager.0.background_enabled().unwrap());
         fs::write(b.state.path().join("events.sqlite"), "ledger survives").unwrap();
-        let result = manager.call("unbind", Some(&b.key), None).unwrap().unwrap();
+        let result = manager.call("unbind", Some(&b_ref), None).unwrap().unwrap();
         assert_eq!(result["configured"], false);
         assert_eq!(result["phase"], "authorization_required");
-        assert!(manager.call("start", Some(&b.key), None).is_err());
+        assert!(manager.call("start", Some(&b_ref), None).is_err());
         let rebound = manager.add(settings("fixture-b")).unwrap();
         assert_eq!(rebound.key, b.key);
+        assert_ne!(rebound.connection_ref().unwrap(), b_ref);
         assert_eq!(rebound.state.path(), b.state.path());
         assert_eq!(
             fs::read(b.state.path().join("events.sqlite")).unwrap(),
             b"ledger survives"
         );
         assert!(rebound.desired().unwrap().is_none());
+    }
+
+    fn files_at(path: &std::path::Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+        let mut files = std::collections::BTreeMap::new();
+        for item in fs::read_dir(path).unwrap() {
+            let item = item.unwrap();
+            if item.file_type().unwrap().is_dir() {
+                files.extend(files_at(&item.path()));
+            } else {
+                files.insert(item.path(), fs::read(item.path()).unwrap());
+            }
+        }
+        files
+    }
+
+    #[test]
+    fn retired_pairing_and_plain_slot_never_act_on_replacement_or_peer() {
+        let (_root, m) = fixture();
+        let a = m.add(settings("fixture-a")).unwrap();
+        let b = m.add(settings("fixture-b")).unwrap();
+        let a_ref = a.connection_ref().unwrap();
+        let b_ref = b.connection_ref().unwrap();
+        m.call("start", Some(&b_ref), None).unwrap();
+        let wanted = b.desired().unwrap();
+        let old = a.pairing_view(|reference| {
+            m.call("unbind", Some(reference), None)?;
+            m.add(settings("fixture-a"))?;
+            Ok(reference.to_owned())
+        });
+        assert!(
+            old.is_err(),
+            "views spliced across pairings must not be published"
+        );
+        let a_new = a.connection_ref().unwrap();
+        assert_ne!(a_ref, a_new);
+        assert_eq!(b.connection_ref().unwrap(), b_ref);
+        assert_eq!(b.desired().unwrap(), wanted);
+        assert!(a.desired().unwrap().is_none());
+
+        let before = files_at(m.0.path());
+        for operation in ["start", "stop", "rename", "unbind"] {
+            for target in [None, Some(a.key.as_str()), Some(a_ref.as_str())] {
+                assert!(m.call(operation, target, Some("仍不得改动")).is_err());
+            }
+        }
+        assert_eq!(files_at(m.0.path()), before);
+        let cold = Manager::new(StateDir::open(m.0.path()).unwrap());
+        assert_eq!(
+            cold.call("status", Some(&a.key), None).unwrap().unwrap()["bot_key"],
+            a.key
+        );
+        cold.call("rename", Some(&a_new), Some("当前连接")).unwrap();
+        assert_eq!(a.label().unwrap(), "当前连接");
+        assert_eq!(b.desired().unwrap(), wanted);
+        assert_eq!(b.label().unwrap(), "机器人 2");
+    }
+
+    #[test]
+    fn legacy_writer_loses_same_byte_pairing_without_changing_work_or_minting_implicitly() {
+        let (_root, m) = fixture();
+        let a = m.add(settings("fixture-a")).unwrap();
+        let b = m.add(settings("fixture-b")).unwrap();
+        let old = a.connection_ref().unwrap();
+        let peer = files_at(b.state.path());
+        m.call("start", Some(&old), None).unwrap();
+        let intent = a.desired().unwrap();
+        let settings_path = a.state.path().join(a.state.settings_name());
+        let original = fs::read(&settings_path).unwrap();
+        // Use just the old v1 writer shape on a synthetic slot; never run the old actions.
+        a.state
+            .write(a.state.settings_name(), &settings("fixture-a"))
+            .unwrap();
+        assert_eq!(fs::read(&settings_path).unwrap(), original);
+        assert_eq!(a.desired().unwrap(), intent);
+        assert_eq!(
+            m.call("status", Some(&a.key), None).unwrap().unwrap()["start_requested"],
+            true
+        );
+        let awaiting = a.connection_ref().unwrap();
+        assert!(awaiting.contains(".confirm-"));
+        let panel = m.panel().unwrap();
+        let row = panel["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["key"] == awaiting)
+            .unwrap();
+        assert_eq!(row["actions"], json!(["confirm_current"]));
+        for stale in [&old, &awaiting] {
+            assert!(m.call("stop", Some(stale), None).is_err());
+            assert!(m.call("unbind", Some(stale), None).is_err());
+        }
+        m.call("confirm_current", Some(&awaiting), None).unwrap();
+        let current = a.connection_ref().unwrap();
+        assert_ne!(old, current);
+        assert!(m.call("confirm_current", Some(&awaiting), None).is_err());
+        assert_eq!(a.connection_ref().unwrap(), current);
+        assert!(m.call("stop", Some(&old), None).is_err());
+        assert_eq!(a.desired().unwrap(), intent);
+        assert_eq!(fs::read(&settings_path).unwrap(), original);
+        assert_eq!(files_at(b.state.path()), peer);
+        m.call("stop", Some(&current), None).unwrap();
+        assert!(a.desired().unwrap().is_none());
+    }
+
+    #[test]
+    fn failed_settings_publication_cannot_appear_bound_or_change_other_slot() {
+        let (_root, m) = fixture();
+        let a = m.add(settings("fixture-a")).unwrap();
+        let b = m.add(settings("fixture-b")).unwrap();
+        let old = a.connection_ref().unwrap();
+        m.call("unbind", Some(&old), None).unwrap();
+        let old_history = a.state.path().join("events.sqlite");
+        fs::write(&old_history, b"original synthetic archive bytes").unwrap();
+        let peer = files_at(b.state.path());
+        let _catalogue = m.lock().unwrap();
+        let prepared = pairing::prepare(&a.state, &settings("fixture-a")).unwrap();
+        assert!(!a.state.configured().unwrap());
+        assert!(a.connection_ref().unwrap().ends_with(".unbound"));
+        // Definite failure before publication: dropping that prepared object
+        // cannot leave a nonce or credentials on the actual settings name.
+        drop(prepared);
+        drop(_catalogue);
+
+        let listed = m.list().unwrap();
+        let row = listed["bots"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["bot_key"] == a.key)
+            .unwrap();
+        assert!(row.get("connection_ref").is_none());
+        let panel = m.panel().unwrap();
+        let row = panel["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["key"] == a.connection_ref().unwrap())
+            .unwrap();
+        assert_eq!(row["status"], "已解绑");
+        assert_eq!(row["actions"], json!([]));
+        assert!(m.call("start", Some(&old), None).is_err());
+        assert_eq!(files_at(b.state.path()), peer);
+        assert_eq!(
+            fs::read(&old_history).unwrap(),
+            b"original synthetic archive bytes"
+        );
+
+        // Different boundary: rename really happened but its durability sync
+        // did not report success. Keep the visible original and report unknown.
+        let _catalogue = m.lock().unwrap();
+        let prepared = pairing::prepare(&a.state, &settings("fixture-a")).unwrap();
+        let err = pairing::publish_then(&a.state, prepared, || {
+            assert!(a.state.configured()?);
+            Err(io::Error::other(
+                "synthetic directory sync refusal after rename",
+            ))
+        })
+        .unwrap_err();
+        assert!(err.to_string().contains("尚未确认"));
+        assert!(a.state.configured().unwrap());
+        assert_ne!(a.connection_ref().unwrap(), old);
+        assert_eq!(
+            fs::read(&old_history).unwrap(),
+            b"original synthetic archive bytes"
+        );
+        assert_eq!(files_at(b.state.path()), peer);
     }
 }

@@ -15,8 +15,9 @@ import sqlite3
 import tempfile
 import threading
 
+from installed import row_target
 from installed import BOT, DUMMY, MEMBER, Synthetic, dumped, sha
-from legacy_migration import TEXT, background, call, end
+from legacy_migration import TEXT, background, call, confirm_legacy, end
 from notifications import Host, Rpc
 
 
@@ -190,7 +191,8 @@ async def exercise(old, current, state):
         after_schema_sha = sha(db)
         await open_and_repeat(old, "0.1.11", 3)
         assert sha(state / "legacy-settings.json") == original_profile
-        post = call(current, state, "stop", bot_key=old_row["bot_key"])["value"]
+        current_row, = call(current, state, "list")["value"]["bots"]
+        post = call(current, state, "stop", **row_target(confirm_legacy(current, state, current_row), "stop"))["value"]
         assert not post["start_requested"] and post["sessions"] == expected_scope
         assert not (state / "background.enabled").exists()
         return {

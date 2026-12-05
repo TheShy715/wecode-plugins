@@ -13,6 +13,7 @@ import sys
 import tempfile
 import threading
 
+from installed import confirm_seeded_connections, management_input
 from installed import BOT, DUMMY, MEMBER, PKG, Synthetic, api, binary_setup, sha, write
 from native_panel import Tui, label, open_plugins
 from ordinary_owner import FixedModel, QUERY
@@ -105,6 +106,7 @@ async def exercise(root, opts):
         assert accepted(root)[0][1] == str(project.resolve())
 
         api(base, "/api/tasks", {"instance": "local", "task": "fixture-file-delivery-management"})
+        confirm_seeded_connections(base, "fixture-file-delivery-management")
         occurrence = 0
 
         def manage(op):
@@ -112,7 +114,7 @@ async def exercise(root, opts):
             occurrence += 1
             result = api(base, "/api/tasks/local/fixture-file-delivery-management/commands", {
                 "id": f"fixture-file-delivery-{occurrence}",
-                "name": PKG + "::wecom-bot." + op, "input": {},
+                "name": PKG + "::wecom-bot." + op, "input": management_input(manage, op),
             })
             assert result["status"] == "succeeded", (op, result)
             return result["value"]

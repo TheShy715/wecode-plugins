@@ -3,7 +3,7 @@
   "tools": [
     {
       "name": "wecom_bot_manage",
-      "description": "查看已添加的机器人；使用对应 bot_key 查询、启动、停止或重命名。只有用户明确要求时才启动、停止、重命名或解绑。不接收或返回 Bot ID、密钥或聊天正文。首次授权使用本机私密设置。",
+      "description": "查看已添加的机器人，使用 bot_key 查询状态。只有用户明确要求时才使用当前列表返回的 connection_ref 启动、停止、重命名或解绑。不接收或返回 Bot ID、密钥或聊天正文。首次授权使用本机私密设置。",
       "parameters": {
         "type": "object",
         "properties": {
@@ -20,7 +20,11 @@
           },
           "bot_key": {
             "type": "string",
-            "description": "list 返回的不透明本机标识；有多个机器人时必填。"
+            "description": "仅用于 status；有多个机器人时用 list 返回的 bot_key 指定目标。"
+          },
+          "connection_ref": {
+            "type": "string",
+            "description": "启动、停止、重命名、解绑时必填；使用 list 返回的所选连接标识。连接已变化时应重新确认目标，不自动改选。"
           },
           "name": {
             "type": "string",
