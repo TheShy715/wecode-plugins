@@ -13,6 +13,7 @@ import re
 import subprocess
 import tempfile
 import threading
+import time
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import ProxyHandler, Request, build_opener
@@ -153,7 +154,7 @@ class Fixed(http.server.BaseHTTPRequestHandler):
             receipts = [m["content"] for m in messages[start + 1:] if m["role"] == "tool"]
             n = len(receipts)
             self.server.observed.append(dict(user=user, calls=len(receipts), ask="ask_user" in declarations,
-                                             installed_manager="wecom_bot_manage" in declarations))
+                                             installed_manager="wecom_bot_manage" in declarations, received_ns=time.monotonic_ns()))
             if user == SKILL_QUERY:
                 assert all(name in declarations for name in ("read", "write", "skill_read"))
                 assert "SKILL-AUTHOR-ONLY" not in dumped(data)
@@ -178,6 +179,11 @@ class Fixed(http.server.BaseHTTPRequestHandler):
                     message = {"role":"assistant","content":"The checked report is intake-report.txt."}
             elif user in recovery.MODEL_USERS:
                 message = recovery.reply(self.server, user, messages, receipts, declarations, tool, QUESTION["questions"])
+                if message is None:
+                    assert user == recovery.UNKNOWN
+                    self.server.closed_without_response_ns = time.monotonic_ns()
+                    self.close_connection = True
+                    return
             elif controls.FIRST.fullmatch(user) or user in (controls.CORRECTION, controls.FRESH):
                 message = controls.reply(user, messages, receipts, declarations, tool)
             elif user in (memory.FIRST,memory.LOCAL,memory.RETURN):
@@ -231,7 +237,7 @@ async def run(root, args):
     peer = Synthetic()
     wire = await asyncio.start_server(peer.conn,"127.0.0.1",0)
     tui = None
-    observer = None
+    observers = []
     started = False
     try:
         port = wire.sockets[0].getsockname()[1]
@@ -277,8 +283,8 @@ async def run(root, args):
         await peer.wait(lambda: peer.active is not None,"owner subscription")
         if args.scenario in ("controls", "resume", "resume-local-wins", "resume-old-host"):
             def open_history_tui():
-                nonlocal observer
-                observer = Tui(root, launcher, profile, env, "controls-history.sock", cwd=project)
+                observer = Tui(root, launcher, profile, env, f"history-{len(observers)}.sock", cwd=project)
+                observers.append(observer)
                 return observer
 
             if args.scenario == "controls":
@@ -345,13 +351,14 @@ async def run(root, args):
             redelivery_and_history_extra_calls=0,wrong_sender_replies=0,
             real_wecom=False,real_model=False,**facts)
     finally:
+        model.release.set()
         if started:
             try: manage("stop")
             except (OSError,KeyError,AssertionError): pass
-        windows = [window for window in (tui, observer) if window is not None]
+        windows = [window for window in (tui, *observers) if window is not None]
         if windows:
             await close_private_windows(windows, base)
-        wire.close(); await wire.wait_closed(); model.release.set(); model.shutdown(); model.server_close()
+        wire.close(); await wire.wait_closed(); model.shutdown(); model.server_close()
 
 
 if __name__=="__main__":

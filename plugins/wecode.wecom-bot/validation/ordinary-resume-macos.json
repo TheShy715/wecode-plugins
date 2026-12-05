@@ -1,0 +1,330 @@
+{
+  "task": "W-254, continue verified work in the original ordinary WeCom session after Stop",
+  "platform": "26.7.3 macOS arm64",
+  "host": {
+    "sourceCommit": "e8ac58911b2be9af3cb23d84e5558e1a10519fbd",
+    "sourceTree": "ca44ddd70c8e2c29809d62bd588e08756b7a9104",
+    "installStartedUtc": "2026-12-05T09:06:11Z",
+    "installFinishedUtc": "2026-12-05T09:06:16Z",
+    "installedVersion": "dev-14128993404f40bd",
+    "install": "Fresh isolated HOME, ordinary cargo dev-install, checked pre/post clean source and exact installed binaries.",
+    "installExitCode": 0,
+    "artifactsSha256": {
+      "wecode-app": "450c3b2bdcc0670f9fcc89719bfbc133dccf047280f6cb87c485e11582132a59",
+      "wecode": "8416c4f94b10ddfbffbb0cf99a4eb8c3e4520abb4338b8801102690a2741a3ed",
+      "wecode-tui": "456757fdd6fa4c22d29fcdd17682c916415023dcb28ba77a08cc2e395c6b95ee",
+      "web/dist/index.html": "29c8ed3388a830319cc9d3605acb592262b8c96751a4a8f8cfdb162121c27a57"
+    }
+  },
+  "author": {
+    "productSourceCommit": "38fe93cd09ba66cecfd86a66096f9271df4b17d5",
+    "version": "0.1.12",
+    "releaseFixtureSha256": "c82c9e5a71995cc1b9006f0ab0fd3a89ca070446602289c84df863a99b2455cd",
+    "scope": "Real independent managed package with only the selected synthetic peer feature; not a publicly released binary."
+  },
+  "procedure": [
+    "From the plugin directory, cargo build --release --locked --features fixture --bin wecode-wecom-bot.",
+    "TMPDIR=/tmp python3 -B tests/ordinary_capabilities.py --scenario resume --launcher <normal-dev-install-wecode> --fixture-bin <release-fixture-author>.",
+    "Repeat for alternate epoch ownership with --scenario resume-local-wins. Reopen the stopped task from the normal /sessions list. The native TUI Ctrl+R records one epoch without a model or tool dispatch; the later channel /resume does not advance twice.",
+    "For compatibility with the previous installed App, use --scenario resume-old-host; it refuses clearly and does not resend through ordinary text or A2A.",
+    "Each final case checks actual socket acceptance and model HTTP receipts, original file and new narrowly derived handoff, native TUI session navigation, duplicate messages and correct source filtering."
+  ],
+  "testedProbeSha256": {
+    "ordinary_capabilities.py": "e11fcca6592a8d48409a2e0892e14f7cf37d69a4cde4efebf4c145e06e908848",
+    "ordinary_resume.py": "b184e83e61eeaea0ca819b90c5a21635efde2a6a6f0e76660ab953cce8061589"
+  },
+  "normalChannelResume": {
+    "startedUtc": "2026-12-05T09:06:19Z",
+    "finishedUtc": "2026-12-05T09:07:05Z",
+    "exitCode": 0,
+    "stdoutSha256": "d83a2dc9461e4da32eeec2b348a6f26e756d4aadb85dfc3802ebc99aa05976ad",
+    "result": {
+      "scenario": "resume",
+      "app_sha256": "450c3b2bdcc0670f9fcc89719bfbc133dccf047280f6cb87c485e11582132a59",
+      "launcher_sha256": "8416c4f94b10ddfbffbb0cf99a4eb8c3e4520abb4338b8801102690a2741a3ed",
+      "tui_sha256": "456757fdd6fa4c22d29fcdd17682c916415023dcb28ba77a08cc2e395c6b95ee",
+      "plugin_sha256": "c82c9e5a71995cc1b9006f0ab0fd3a89ca070446602289c84df863a99b2455cd",
+      "installed_seal": "bcc98906ce9ed7daa796e974a02f7331f23e3eb62fe3c397d7fb267c77afa579",
+      "ordinary_native_session": true,
+      "model_http_requests": 9,
+      "real_wecom": false,
+      "real_model": false,
+      "old_epoch": 0,
+      "epoch_advanced_once": true,
+      "local_tui_won_epoch": false,
+      "ordinary_same_thread_new_run": true,
+      "public_origin_visible_locally": true,
+      "old_answer_final_count": 1,
+      "resumed_answer_final_count": 1,
+      "original_write_dispatches": 1,
+      "remaining_write_dispatches": 1,
+      "old_same_artifact_sha256": "2e77d2fbfb79aeebffcf42c6455c048982c2813d76cb21bc4e148696aefbf32f",
+      "old_artifact_unchanged": true,
+      "remaining_artifact_sha256": "f6b154a9216f77b4da5052d37496628cf36ce05bc2e88053be37b478c6b54540",
+      "remaining_effect_from_real_read": true,
+      "unsettled_stop_rejected_without_dispatch": true,
+      "unknown_execution_refused": true,
+      "original_inbox_redeliveries_new_requests": 0,
+      "cold_client_read_new_requests": 0,
+      "old_run_receipts_and_epoch_unchanged_on_read": true,
+      "wrong_owner_refused": true,
+      "private_originals_appeared_on_wire": false,
+      "physical_requests_after_persisted_stop": 0,
+      "old_http_received_then_persisted_stop_then_peer_closed_without_response": true,
+      "original_negative_request_retained_unconfirmed": true,
+      "model_requests_before_resume": 5,
+      "model_requests_after_resume": 8,
+      "model_requests_after_unconfirmed_refusal": 9
+    }
+  },
+  "priorNativeTuiExplicitResume": {
+    "startedUtc": "2026-12-05T09:07:05Z",
+    "finishedUtc": "2026-12-05T09:07:49Z",
+    "exitCode": 0,
+    "stdoutSha256": "a90433dab41f6623c543e4de8122e1f66b2d4cf5b020a5e7bd940cafe32cbfdc",
+    "result": {
+      "scenario": "resume-local-wins",
+      "app_sha256": "450c3b2bdcc0670f9fcc89719bfbc133dccf047280f6cb87c485e11582132a59",
+      "launcher_sha256": "8416c4f94b10ddfbffbb0cf99a4eb8c3e4520abb4338b8801102690a2741a3ed",
+      "tui_sha256": "456757fdd6fa4c22d29fcdd17682c916415023dcb28ba77a08cc2e395c6b95ee",
+      "plugin_sha256": "c82c9e5a71995cc1b9006f0ab0fd3a89ca070446602289c84df863a99b2455cd",
+      "installed_seal": "bcc98906ce9ed7daa796e974a02f7331f23e3eb62fe3c397d7fb267c77afa579",
+      "ordinary_native_session": true,
+      "model_http_requests": 9,
+      "real_wecom": false,
+      "real_model": false,
+      "old_epoch": 0,
+      "epoch_advanced_once": true,
+      "local_tui_won_epoch": true,
+      "ordinary_same_thread_new_run": true,
+      "public_origin_visible_locally": true,
+      "old_answer_final_count": 1,
+      "resumed_answer_final_count": 1,
+      "original_write_dispatches": 1,
+      "remaining_write_dispatches": 1,
+      "old_same_artifact_sha256": "2e77d2fbfb79aeebffcf42c6455c048982c2813d76cb21bc4e148696aefbf32f",
+      "old_artifact_unchanged": true,
+      "remaining_artifact_sha256": "f6b154a9216f77b4da5052d37496628cf36ce05bc2e88053be37b478c6b54540",
+      "remaining_effect_from_real_read": true,
+      "unsettled_stop_rejected_without_dispatch": true,
+      "unknown_execution_refused": true,
+      "original_inbox_redeliveries_new_requests": 0,
+      "cold_client_read_new_requests": 0,
+      "old_run_receipts_and_epoch_unchanged_on_read": true,
+      "wrong_owner_refused": true,
+      "private_originals_appeared_on_wire": false,
+      "physical_requests_after_persisted_stop": 0,
+      "old_http_received_then_persisted_stop_then_peer_closed_without_response": true,
+      "original_negative_request_retained_unconfirmed": true,
+      "model_requests_before_resume": 5,
+      "model_requests_after_resume": 8,
+      "model_requests_after_unconfirmed_refusal": 9
+    }
+  },
+  "previousActualInstalledProof": {
+    "originalRegression": {
+      "startedUtc": "2026-12-05T08:07:57Z",
+      "finishedUtc": "2026-12-05T08:08:37Z",
+      "exitCode": 0,
+      "stdoutSha256": "3cda1ef674db0f92392ab7a01e6d668e397eaeb80d42c4bfb95065cd25c39f41",
+      "result": {
+        "scenario": "resume-baseline",
+        "app_sha256": "717bec16b2b76809c1150a4aa290cb31311a1cfd076f60ef45856e3b79779263",
+        "launcher_sha256": "4b138184655cf0e5bd3827e4cc27b9164372fbd34e4e52dc2ea00b6bf321e4d3",
+        "tui_sha256": "456757fdd6fa4c22d29fcdd17682c916415023dcb28ba77a08cc2e395c6b95ee",
+        "plugin_sha256": "3a3f63794f21d9203c9570f28545cf51c8c72d33f8b6ecb959e445f09930b9c4",
+        "installed_seal": "089901ad3ae853d3d01f53c0915e1dc68f1b183d99414e0261e7460bf3a75950",
+        "ordinary_native_session": true,
+        "model_http_requests": 4,
+        "real_wecom": false,
+        "real_model": false,
+        "role": "old ordinary-bound host/product author observation",
+        "local_explicit_resume_through_tui": true,
+        "old_stop_requested": true,
+        "old_worker_settled": true,
+        "old_result_remained_stopped": true,
+        "epoch_increased_by": 1,
+        "new_local_resume_record_kinds": [
+          "EpochAdvanced",
+          "GuardedReadSet"
+        ],
+        "model_requests_before_explicit_resume": 3,
+        "model_requests_at_explicit_resume": 3,
+        "next_channel_forked": true,
+        "next_channel_history_disconnected": true,
+        "model_requests_final": 4,
+        "epochs_and_tool_receipts_preserved": true,
+        "prior_artifact_sha256": "f327ddeb8ad3c625b68e5790c715eead08b09cadc96ae0db69eed7dbc0fae92a",
+        "private_question_on_wire": false,
+        "redelivered_original_requests": 0
+      }
+    },
+    "newAuthorOnOldHost": {
+      "startedUtc": null,
+      "finishedUtc": null,
+      "exitCode": 0,
+      "stdoutSha256": "54afdc12d72157c6ab60510640bcc5b84ced4c76b261bd5e0531d9bf032f78c3",
+      "result": {
+        "scenario": "resume",
+        "app_sha256": "717bec16b2b76809c1150a4aa290cb31311a1cfd076f60ef45856e3b79779263",
+        "launcher_sha256": "4b138184655cf0e5bd3827e4cc27b9164372fbd34e4e52dc2ea00b6bf321e4d3",
+        "tui_sha256": "456757fdd6fa4c22d29fcdd17682c916415023dcb28ba77a08cc2e395c6b95ee",
+        "plugin_sha256": "8baeb85130f5cb7f83209a141c8b025b8160df92377d24996154cf4f452674fd",
+        "installed_seal": "45858bc663ba0137df08c07216bc728f1c511d4b83f724f9aa64cfab2af3f63e",
+        "ordinary_native_session": true,
+        "model_http_requests": 5,
+        "real_wecom": false,
+        "real_model": false,
+        "recovery_not_supported_on_old_host": true,
+        "old_epoch_unchanged": true,
+        "model_delta": 0,
+        "no_fallback_before_or_after_duplicate": true
+      }
+    },
+    "sourceCommitOfPreviousInstalledHost": "8b02431f83e3939ed79f54959a7fa6a8ebec3353",
+    "observedPhysicalRetryRegression": {
+      "runExitCode": 1,
+      "oldLedgerRecordsBeforeAndAfter": [
+        105,
+        105
+      ],
+      "oldLedgerPrefixAndRecordsUnchanged": true,
+      "ordinaryModelHttpReceipts": 12,
+      "sameUnconfirmedRequestPhysicalAttempts": 4,
+      "actualNewResumeDispatchesAfterRefusal": 0,
+      "originalStderrSha256": "5bf0945dd7af3848f459ec9443f00d228af155660631127c17979498891a2dd8",
+      "rootCause": "A channel Stop was already persisted before the synthetic peer released the first HTTP request by closing without a reply. The old normal foreground transport retried the same released request inside its one admitted ModelDispatch three more times."
+    },
+    "lateAuthorizedStopRed": {
+      "exitCode": 101,
+      "reportSha256": "6cc869767400a2e743b2d4108f685a6251f1cd19846a7c068068377c0ad55adc"
+    },
+    "earlierOwnedClientCorrectOnWire": {
+      "startedUtc": "2026-12-05T08:55:57Z",
+      "finishedUtc": "2026-12-05T08:56:42Z",
+      "exitCode": 0,
+      "stdoutSha256": "6daf6b86bf841c45ff921b6fec0792d68690854289ff6d3f9532c4ac8909f183",
+      "result": {
+        "scenario": "resume",
+        "app_sha256": "db98c8f1e69dd8a68d835b61a2753f86d0521030cf05faef08054a57ff8edf79",
+        "launcher_sha256": "dd943ee879f036e1dbeebf69c3b4a6c25df9f28acc7da213fb3d62813be59a39",
+        "tui_sha256": "456757fdd6fa4c22d29fcdd17682c916415023dcb28ba77a08cc2e395c6b95ee",
+        "plugin_sha256": "c82c9e5a71995cc1b9006f0ab0fd3a89ca070446602289c84df863a99b2455cd",
+        "installed_seal": "bcc98906ce9ed7daa796e974a02f7331f23e3eb62fe3c397d7fb267c77afa579",
+        "ordinary_native_session": true,
+        "model_http_requests": 9,
+        "real_wecom": false,
+        "real_model": false,
+        "old_epoch": 0,
+        "epoch_advanced_once": true,
+        "local_tui_won_epoch": false,
+        "ordinary_same_thread_new_run": true,
+        "public_origin_visible_locally": true,
+        "old_answer_final_count": 1,
+        "resumed_answer_final_count": 1,
+        "original_write_dispatches": 1,
+        "remaining_write_dispatches": 1,
+        "old_same_artifact_sha256": "2e77d2fbfb79aeebffcf42c6455c048982c2813d76cb21bc4e148696aefbf32f",
+        "old_artifact_unchanged": true,
+        "remaining_artifact_sha256": "f6b154a9216f77b4da5052d37496628cf36ce05bc2e88053be37b478c6b54540",
+        "remaining_effect_from_real_read": true,
+        "unsettled_stop_rejected_without_dispatch": true,
+        "unknown_execution_refused": true,
+        "original_inbox_redeliveries_new_requests": 0,
+        "cold_client_read_new_requests": 0,
+        "old_run_receipts_and_epoch_unchanged_on_read": true,
+        "wrong_owner_refused": true,
+        "private_originals_appeared_on_wire": false,
+        "physical_requests_after_persisted_stop": 0,
+        "old_http_received_then_persisted_stop_then_peer_closed_without_response": true,
+        "original_negative_request_retained_unconfirmed": true,
+        "model_requests_before_resume": 5,
+        "model_requests_after_resume": 8,
+        "model_requests_after_unconfirmed_refusal": 9
+      }
+    },
+    "previousInstalledHostSource": "c097f34d3df9fa9d06ab96cafae8afd61b4a57fd",
+    "previousOwnedClientClippyFailed": {
+      "exitCode": 101,
+      "reportSha256": "b25c06a38f1740c451790ad36d5f505742f4ec5eca1bdd8d34d354d734f805e6"
+    },
+    "ownedClientClippyReason": "Holding the fence in the reusable client increased two existing transport enums. Final forwarding borrows from one admitted request only; no reusable client clone or layout expansion."
+  },
+  "regression": {
+    "author48LibraryTests": {
+      "exitCode": 0,
+      "reportSha256": "316a9bd3d1fd42bb10c903dd388aa006b733f6bfaa46070a180446a06ee97f00"
+    },
+    "authorClippyAllTargetsFixture": {
+      "exitCode": 0,
+      "reportSha256": "9d5c74d70ac2355226155816c053b455ae0e8ef1defb1d21b53d38575f274f8d"
+    },
+    "nativeAppChannelTests": {
+      "exitCode": 0,
+      "reportSha256": "4efbe0365aebe403ac9b9b5d0b5ed50d76ac9121b8675b249cad2910a5c32244"
+    },
+    "originalNativeHttpObservationUnwindTest": {
+      "exitCode": 0,
+      "reportSha256": "cdf6b29db6dd9e5b0fb60342953c51a72fadb9481268f7ead30c0466dace1b91"
+    },
+    "productionCoreAndAppClippy": {
+      "exitCode": 0,
+      "reportSha256": "23f05267eab3046866c94841f4a299c2dba233ae1108aff831a463b68f50f82d"
+    },
+    "coreHttpObservationsAndRetryPolicy10Tests": {
+      "exitCode": 0,
+      "reportSha256": "60b8d4bd6cf5b1b761131c9004fb975fe33fcaf7ea3525efb5d597ab39e0783e"
+    },
+    "hostRustfmt": {
+      "exitCode": 0,
+      "reportSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "hostRepoAudit": {
+      "exitCode": 0,
+      "reportSha256": "31b51785edf031b3b450317093818e337d04b2a8c126118066112213e1cf496e"
+    }
+  },
+  "earlierProbeFailures": [
+    {
+      "classification": "isolation PATH preflight; no installation or product run took place",
+      "exitCode": 1,
+      "reportSha256": "518b1839039df083a1b5f2ea4e4caa7ffa55a04241793767df2c9b8c897fbc55"
+    },
+    {
+      "classification": "probe only; the HTTP peer was deliberately still open while the probe expected the worker to have drained; product correctly reported stopping with unknown effects and no permission to resume",
+      "exitCode": 1,
+      "reportSha256": "26ea1925fc1fe041d3d4e3fe23dd5cdf873562861b684d04286f4a15f40589ef"
+    },
+    {
+      "classification": "first capture combined HTTP count and ledger equality in one check; later capture preserved both and confirmed a physical retry regression, not a new tool or ledger dispatch",
+      "exitCode": 1,
+      "reportSha256": "79e4063b7e148985121e4453c93f067c5909cd637cb540905b1f9a1aea50817c"
+    },
+    {
+      "classification": "probe only; the first local pane had not explicitly selected the current stopped run. The final probe reopens the original conversation from /sessions before using Ctrl+R.",
+      "exitCode": 1,
+      "reportSha256": "3e069ddddbd56edfac5ff086c4fe19e37505f136c2e482cd26817a7f66aa8320"
+    },
+    {
+      "classification": "probe only; after the local Ctrl+R, verified remote answer and same-thread checks, the later third terminal collided with the helper's old fixed socket name. The final helper opens each real terminal independently and cleans up all of them.",
+      "exitCode": 1,
+      "reportSha256": "5de283897548d1e4f8ceb85268a0ea9cce3a9c002e9b76abcd03c236e2a3592f"
+    },
+    {
+      "classification": "isolation PATH guard rejected a plan before installation; a separate process PATH deliberately excludes the daily launcher. The user installation was untouched.",
+      "exitCode": 1,
+      "reportSha256": "518b1839039df083a1b5f2ea4e4caa7ffa55a04241793767df2c9b8c897fbc55"
+    },
+    {
+      "classification": "build environment only; pnpm rejected the isolated HOME's store path after Rust built. The successful warm rerun matched the repository's already-linked store through process-local configuration, with no user settings or source change.",
+      "exitCode": 1,
+      "reportSha256": "8485d3ad316684c206e5a715fca9d2845e1ce62d8df0a797d73bb50e6cdec023"
+    }
+  ],
+  "boundaries": [
+    "Actual installed Apple Silicon WeCode and ordinary native TUI, real sandboxed file operations, only loopback synthetic WeCom/model peers. No account, private operator data, commercial send, paid model, release or real-model-quality claim. Actual commercial acceptance is W-257.",
+    "Resume's explicit epoch CAS and later input admission are separately readable. A result without new input is not success; a lost acknowledgment never authorizes resending. An original authorized Stop can be claimed once after exact run readback, but /status and cold read never issue it themselves.",
+    "Only the ordinary tool conversation's admitted HTTP retries receive this fence; it does not recall already-sent network data, automatically resume unknown effects, or treat the read-only stop check as a new transaction or execution permission. An already-running backoff can finish waiting before its fenced attempt is refused; a genuine response to previously sent bytes is not aborted by this check.",
+    "Same-authority, same workspace, same native thread/new run is verified; private local prompt/reply/question stayed out of the resumed provider request and wire. Saved results and original task survive independently of the view."
+  ]
+}

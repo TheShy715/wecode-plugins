@@ -6,6 +6,7 @@ and model HTTP peers. No external channel, credentials, purchase or score.
 import hashlib
 import json
 import re
+import time
 from urllib.parse import urlencode
 
 from installed import BOT, api, dumped
@@ -40,8 +41,10 @@ def reply(model, user, messages, receipts, tools, call, questions):
     assert not any(marker in wire for marker in ("PRIVATE-RESUME-INPUT", "PRIVATE-RESUME-REPLY")), wire
     if user == UNKNOWN:
         assert not receipts and OPENED in wire
-        assert model.release.wait(timeout=15), "fixture never released the outstanding HTTP request"
-        return {"role": "assistant", "content": "Late synthetic result, not deliverable after Stop."}
+        assert model.release.wait(timeout=25), "fixture never closed the outstanding HTTP exchange"
+        # The request actually reached the peer. Close without a response,
+        # so its effects cannot be described as either confirmed or not sent.
+        return None
     if user == LATER:
         assert OPENED in wire and INITIAL in wire and "/resume " not in wire
         assert "PRIVATE-RESUME-QUESTION" not in wire, wire
@@ -135,8 +138,23 @@ async def check(peer, tui, open_history_tui, model, base, project, manage, local
                     model_delta=0, no_fallback_before_or_after_duplicate=True)
 
     if local_wins:
-        tui.keys("C-r")
+        # The first viewer can still show its own earlier local turn. Reopen
+        # the actual stopped conversation from the ordinary session list.
+        local = open_history_tui()
+        await local.wait("Ctrl+J")
+        local.text("/sessions")
+        await local.wait("之前的会话")
+        local.keys("-l", OPEN)
+        await local.select(OPEN)
+        await local.wait(PROGRESS)
+        assert not control(old_thread, old_run)["resumed"]
+        local.keys("C-r")
         await peer.wait(lambda: control(old_thread, old_run)["resumed"], "native local Ctrl+R")
+        local_ledger = book(old_thread)
+        assert local_ledger[:len(stopped)] == stopped
+        local_tail = local_ledger[len(stopped):]
+        assert not any(set(row) & {"Input", "AgUiInputSubmission", "ChannelInputV1", "ModelIntent",
+                                   "ModelDispatch", "PluginIntent", "PluginDispatch"} for row in local_tail)
         assert len(model.observed) == 5 and not remaining.exists()
     answer = await outcome("new-continuation", "/resume " + LATER)
     assert answer == FINAL + "19" and not model.errors, (answer,model.errors)
@@ -147,8 +165,7 @@ async def check(peer, tui, open_history_tui, model, base, project, manage, local
     tail = resumed[len(stopped):]
     advance, = [r["EpochAdvanced"] for r in tail if "EpochAdvanced" in r]
     assert (advance["from"],advance["to"]) == (settled["epoch"], settled["epoch"] + 1)
-    if not local_wins:
-        assert advance["id"].startswith("ch-resume-"), advance
+    assert advance["id"].startswith("ch-resume-") is not local_wins, advance
     assert artifact.read_bytes() == BYTES and artifact.stat().st_mtime_ns == artifact_mtime
     assert remaining.read_bytes() == b"Dispatch: 19\n" and len(model.observed) == 8
     def writes_for(rows, name):
@@ -190,9 +207,18 @@ async def check(peer, tui, open_history_tui, model, base, project, manage, local
     await peer.wait(lambda: model.errors or len(model.observed) == 9
                     and peer.posts.get("req-outstanding-work"), "peer actually received the outstanding request")
     assert not model.errors
+    request_arrived=model.observed[8]["received_ns"]
     _thread, inflight_run = current()
     assert _thread == old_thread and inflight_run != after_run
     await outcome("stop-outstanding", "/stop")
+    stopping = control(old_thread,inflight_run)
+    assert stopping["stopRequested"] and stopping["unresolvedDispatch"], stopping
+    persisted_stop_seen = time.monotonic_ns()
+    if stopping["workerActiveHere"]:
+        early = await outcome("still-stopping", "/resume " + BLOCKED)
+        assert "正在停止" in early and "没有提交" in early, early
+        assert len(model.observed) == 9
+    model.release.set()
     await peer.wait(lambda: not control(old_thread,inflight_run)["workerActiveHere"], "Stop drains with transport unresolved")
     uncertain = control(old_thread,inflight_run)
     assert uncertain["stopRequested"] and uncertain["unresolvedDispatch"] and not uncertain["resumeEligible"], uncertain
@@ -201,14 +227,21 @@ async def check(peer, tui, open_history_tui, model, base, project, manage, local
     assert "未确认" in refused and "没有提交" in refused, refused
     await peer.emit("refused-continuation", "/resume " + BLOCKED, req="duplicate-refused")
     await outcome("refusal-barrier", "/status")
-    model.release.set()
-    assert all(r not in peer.posts for r in ("duplicate-refused",))
-    assert frozen == book(old_thread) and len(model.observed) == 9
+    assert "duplicate-refused" not in peer.posts
+    observed_after = book(old_thread)
+    if frozen != observed_after or len(model.observed) != 9:
+        changes = [list(a) for i,a in enumerate(observed_after)
+                   if i >= len(frozen) or frozen[i] != a]
+        raise AssertionError(dumped(dict(before=len(frozen), after=len(observed_after),
+            changed_records=changes, model_calls=model.observed,
+            exact_prefix=observed_after[:len(frozen)] == frozen)))
     assert remaining.read_bytes() == b"Dispatch: 19\n"
     assert all(marker not in dumped([peer.posts,peer.notices]) for marker in private) and not model.errors, model.errors
     old_final = sum(frame["stream"]["finish"] for frame in peer.posts["req-resume-prepare"])
     new_final = sum(frame["stream"]["finish"] for frame in peer.posts["req-new-continuation"])
     assert old_final == new_final == 1
+    after_stop = sum(row["received_ns"] > persisted_stop_seen for row in model.observed)
+    assert request_arrived < persisted_stop_seen <= model.closed_without_response_ns and after_stop == 0
 
     return dict(
         old_epoch=settled["epoch"], epoch_advanced_once=True, local_tui_won_epoch=local_wins,
@@ -217,8 +250,12 @@ async def check(peer, tui, open_history_tui, model, base, project, manage, local
         original_write_dispatches=1, remaining_write_dispatches=1,
         old_same_artifact_sha256=hashlib.sha256(BYTES).hexdigest(), old_artifact_unchanged=True,
         remaining_artifact_sha256=hashlib.sha256(remaining.read_bytes()).hexdigest(),
-        remaining_effect_from_real_read=True, unknown_execution_refused=True, original_inbox_redeliveries_new_requests=0,
+        remaining_effect_from_real_read=True, unsettled_stop_rejected_without_dispatch=stopping["workerActiveHere"],
+        unknown_execution_refused=True, original_inbox_redeliveries_new_requests=0,
         cold_client_read_new_requests=0, old_run_receipts_and_epoch_unchanged_on_read=True,
         wrong_owner_refused=True, private_originals_appeared_on_wire=False,
+        physical_requests_after_persisted_stop=after_stop,
+        old_http_received_then_persisted_stop_then_peer_closed_without_response=True,
+        original_negative_request_retained_unconfirmed=True,
         model_requests_before_resume=5, model_requests_after_resume=8, model_requests_after_unconfirmed_refusal=9,
     )

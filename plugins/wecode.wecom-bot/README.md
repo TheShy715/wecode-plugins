@@ -101,3 +101,5 @@ python3 -B tests/installed.py --fixture-bin target/release/wecode-wecom-bot --la
 - 在本目录运行 `cargo test --locked --features fixture`。测试使用合成身份、回环 WebSocket/HTTP、独立 OpenSSL 生成的非秘密向量；不连接商用服务。默认构建不提供合成服务器地址参数。安装宿主、受限工具和生命周期的证据见[专项验收目录](https://github.com/TheShy715/wecode/tree/main/experiments/plugins/plugin-first/wecom-bot)。
 
 本人私聊的[实装双终端、工作区和原会话验收](validation/ordinary-owner-macos.json)覆盖实际宿主读取、等待反馈和原会话打开，也保留了修复前重开失败的对照。 [图片与文件实测](validation/ordinary-media-macos.json)核对了普通会话收到的 PNG 原字节、同一条消息的阶段变化、本机原会话及导出文件的内容；企微和模型对端均为本地固定对端。
+
+[停止后在原会话继续](validation/ordinary-resume-macos.json)覆盖明确发送 `/resume`、本机先恢复、原文件保留以及结果未知时拒绝重派。两组均用实装宿主和独立插件，企微与模型仍为本地固定对端。
