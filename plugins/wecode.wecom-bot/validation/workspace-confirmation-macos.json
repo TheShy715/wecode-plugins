@@ -1,0 +1,69 @@
+{
+  "scope": "W-259: selecting an existing workspace is bound to the current pairing, and an exact same-directory confirmation preserves the original owner record",
+  "source": {
+    "baselinePluginMain": "9241ca3377e9ab35e32519575291e0d1c193cb68",
+    "candidateCommit": "e7f86db86040cb5e8a4b3d8ff46519c3da6d35d9",
+    "candidateDiffSha256": "79a3f2613f6000aa003c0329892c6d0eac7f560a25f54e1b476ecc644c68b56f"
+  },
+  "host": {
+    "platform": "Apple Silicon macOS, real installed WeCode in two isolated TUI PTYs",
+    "source": "b9540c7779751701ef523c4280ed0f39fca0fa5f",
+    "launcherSha256": "92a8904fe7ef36270eb5c4bc998ec44ff7b49f8b28ec53f8b97406848b59c255",
+    "appSha256": "24c027654e48e6c9c0231b6b72016a34322fcd655aadc86d4aa12bc46f7a9260",
+    "tuiSha256": "456757fdd6fa4c22d29fcdd17682c916415023dcb28ba77a08cc2e395c6b95ee"
+  },
+  "baseline": {
+    "authorSha256": "225e13acb9437fe1d9db6a23172fd1dcab9a0f2cce98054abef72e597e2266a2",
+    "seal": "26330c406db5538ed433baf76ad2b53d63e8a056542eedc4ebf833de5f3beb2b",
+    "rawReportSha256": "a83a37b35b099065a3e800d3f24de09cf4dd78297b5ee70b6f70dd803086db45",
+    "repeatedChoicePreservedOwnerObject": false,
+    "originalPngWitnessStillMatchesOwnerRecord": false
+  },
+  "candidate": {
+    "authorSha256": "7e2f461f0ff555d876f2f1de5a651da5a4a36cdf3ddde5d3fc235e966f166b9b",
+    "seal": "21d668076cccac6014855352ea3b0203c4f1a53f2449f4e45310f69315e05b04",
+    "rawReportSha256": "a76098e6d3cf843d3be013038746caed33da5996e00f51a1ac645d97a0f9fca7",
+    "repeatedChoicePreservedOwnerObject": true,
+    "originalPngWitnessStillMatchesOwnerRecord": true
+  },
+  "observedInBoth": {
+    "sameHostWorkspaceRows": 2,
+    "hostOwnerSourceAndTicketStayedIdentical": true,
+    "filePolicyBytesUnchanged": true,
+    "siblingUnchanged": true,
+    "cancellationUnchanged": true,
+    "wrongWindowUnchanged": true,
+    "realWeComStarted": false,
+    "outboundChannelRequests": 0,
+    "modelRequests": 0
+  },
+  "checks": {
+    "targetedManagerTests": {
+      "passed": 14,
+      "failed": 0,
+      "includes": [
+        "An exact same-source, same-project, same-ticket retry retained the file PNG grant; neither a new pairing nor a current explicitly restricted policy reused the old selection.",
+        "Reading a legacy record did not mark it or grant a workspace; the real confirmation action was required, then the currently selected pairing could bind."
+      ]
+    },
+    "format": true,
+    "strictClippy": true,
+    "managerLogSha256": "f6a33aae56b5db96864a1cc9bdd7d46ad9c340d67e850fc8c3df3d8ec5af6cbe",
+    "clippyLogSha256": "02904c1c9bddee0b09a2075c9d5f64dd3bf92f4d498d2caa1882a29943587b2a",
+    "journeyScriptSha256": "b6089aaff2046bb51b11f25ff976edfc55760b3db7f9e9fafc7e68e489625226"
+  },
+  "reproduce": [
+    "From plugins/wecode.wecom-bot: cargo test --locked --features fixture --lib manager:: -- --test-threads=1",
+    "cargo clippy --locked --features fixture --all-targets -- -D warnings",
+    "Build the two pinned author sources with cargo build --locked --release --features fixture.",
+    "python3 -B tests/owner_workspace_ui.py --launcher /path/to/installed/wecode --fixture-bin /path/to/baseline-author --repeat-owner-project --expect-previous-rewrite",
+    "python3 -B tests/owner_workspace_ui.py --launcher /path/to/installed/wecode --fixture-bin /path/to/candidate-author --repeat-owner-project"
+  ],
+  "limits": [
+    "The baseline process exits normally when it observes the expected pre-fix defect: identical owner content with a replaced object and broken PNG witness.",
+    "The installed test compares the file witness and authoritative host rows; the PNG authorization bit is checked in the corresponding Rust test. No PNG or other message was sent.",
+    "Both independent workspace entries were managed in the real app using synthetic local state. No Bot was started. No commercial account, paid model, Web, or Windows retest.",
+    "This does not change an existing channel to a new workspace, migrate a task, switch credentials, or introduce a host API.",
+    "Two healthy Bot rows are covered; this is not a private-menu isolation test with an unreadable sibling."
+  ]
+}

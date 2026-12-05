@@ -75,6 +75,8 @@
 
 [配对更换后的管理验证](validation/management-pairing-macos.json)记录了原会话、重新绑定、旧操作拒绝和私有权限恢复，使用真实已安装的 WeCode 与合成企微对端。
 
+在原窗口再次确认同一工作区，不会清除已经允许的文件来源；从其他工作区打开设置也不会搬动已绑定的工作区。[两个机器人、两个窗口的实装对照](validation/workspace-confirmation-macos.json)
+
 双机器人独立 WebSocket 和固定模型复跑（使用隔离的已安装宿主，只有合成身份和回环对端）：
 
 ```sh
