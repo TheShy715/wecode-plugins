@@ -1,0 +1,167 @@
+{
+  "scope": "W-258: actual populated 0.1.11 SQLite opened by the 0.1.12 author, then reopened by the previous author. Independent processes in order, with a private managed data directory and actual public background and management messages. Both protocol peers are local and synthetic.",
+  "platform": {
+    "os": "macOS 26.7.3",
+    "architecture": "arm64"
+  },
+  "older": {
+    "sourceCommit": "edf948cb9944139b659c2b471b99e787ea65e78b",
+    "version": "0.1.11",
+    "fixtureExecutableSha256": "6ca7bd0c24cb19df1b49962bbf2baef07b2ec2ea79b2d877336f3f1d43d018ad",
+    "retainedBuildEvidence": "https://github.com/TheShy715/wecode-plugins/blob/967841db187586a9ea959adbbeaf3161604aeff9/plugins/wecode.wecom-bot/validation/ordinary-png-file-macos.json"
+  },
+  "candidate": {
+    "sourceCommit": "967841db187586a9ea959adbbeaf3161604aeff9",
+    "version": "0.1.12",
+    "releaseFixtureSha256": "598282229f391606c872ce307458091c95285cd914c461dd6fd4469d16d2d360",
+    "compiledBaseCommit": "d3caeffea039e17c35852e472603430624fce4cf",
+    "lifecycleGitBlob": "2ee8d360432ca5bb9445f9b1adfebd4b3f1f7edf",
+    "retainedBuildEvidence": "https://github.com/TheShy715/wecode-plugins/blob/967841db187586a9ea959adbbeaf3161604aeff9/plugins/wecode.wecom-bot/validation/runner-lock-recovery-macos.json"
+  },
+  "method": [
+    "An actual old author accepted the original event, submitted one task and saved the peer's confirmed final delivery. The probe only reads SQLite; it does not seed or mutate rows through SQL.",
+    "A management list on the closed ledger preserves the old file bytes. When the newer author starts, it adds only the two resume columns; the existing row receives (NULL, 0). Both later owners read the same original task and bot slot, and every original column in all four tables compares exactly within each run. The expanded database has a distinct physical hash; its old-column projection has a separate matching hash.",
+    "For each measured same-event redelivery, the fixed HTTP peer writes and flushes the original completed task. A second callback with the same event and a different request ID can enter and GetTask only after the author's first callback has released its same-event writer at the end of settlement. Each subsequent owner exits without overlap, then the peer consumes the end of the connection and the probe measures all passive, terminal, proactive, and other channel business frames, as well as sends, cancels and original rows."
+  ],
+  "initialSchemaOnly": {
+    "boundary": "This first run established schema and identity. Its early observation of the GetTask request did not establish when the callback finished; zero-redelivery fields in its original output are not used as settlement evidence.",
+    "startedUtc": "2026-12-05T10:06:45Z",
+    "finishedUtc": "2026-12-05T10:06:46Z",
+    "probeSha256": "7904ef2140fe35b230be10940be90ef0fa5228b78e2292575dd47f4c7a2d08b8",
+    "exitCode": 0,
+    "stdoutSha256": "dde2e18151e99ce94262646ce24eb783a4c3026a91d480e72b25834fd861483a",
+    "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "observed": {
+      "older_author_sha256": "6ca7bd0c24cb19df1b49962bbf2baef07b2ec2ea79b2d877336f3f1d43d018ad",
+      "current_author_sha256": "598282229f391606c872ce307458091c95285cd914c461dd6fd4469d16d2d360",
+      "older_version": "0.1.11",
+      "current_version": "0.1.12",
+      "original_file_sha256": "8e22c7b57565175307d53059e1bc506e28b8dd51212a166b6835bb4827a66323",
+      "first_new_run_file_sha256": "ac2171900c7beebeea24d85cd69e8a2a2345bf65df86db324942bb17e0254ade",
+      "unchanged_old_projection_sha256": "b9e50eae1e2f6a0f10e8c5469b5f7316d95fd7d0b694761085bc82bb59912876",
+      "original_rows_by_table": {
+        "bot_scopes": 1,
+        "bot_inbox": 1,
+        "bot_delivery": 1,
+        "bot_authorities": 1
+      },
+      "new_inbox_columns": [
+        "resume_from",
+        "resume_applied"
+      ],
+      "old_records_default_resume_columns": true,
+      "current_first_read_kept_original_file_bytes": true,
+      "original_task_and_owner_slot_preserved": true,
+      "old_author_reopened_after_extension": true,
+      "original_host_submissions": 1,
+      "duplicate_extra_host_submissions": 0,
+      "duplicate_extra_final_replies": 0,
+      "subscriptions": 3,
+      "explicit_stop_released_lease": true,
+      "real_models_or_wecom": false
+    }
+  },
+  "settledReplay": {
+    "startedUtc": "2026-12-05T10:10:18Z",
+    "finishedUtc": "2026-12-05T10:10:19Z",
+    "probeSha256": "2a7b6b5e90203ff4ccf80b4fdc9d1f90ba8d79f34da4544e2eda0461ac6f3ccb",
+    "exitCode": 0,
+    "stdoutSha256": "fb8af1b208d89e29bf4344240056574e292191c74bdaba51055702efc471e525",
+    "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "observed": {
+      "older_author_sha256": "6ca7bd0c24cb19df1b49962bbf2baef07b2ec2ea79b2d877336f3f1d43d018ad",
+      "current_author_sha256": "598282229f391606c872ce307458091c95285cd914c461dd6fd4469d16d2d360",
+      "older_version": "0.1.11",
+      "current_version": "0.1.12",
+      "original_file_sha256": "a3f7c6c80d80d0071b03caad887bb877279a8b87e7b6acaa2deed0d96bd853eb",
+      "first_new_run_file_sha256": "eb1798c244dd84dea15d3b6af374819e1b17886dceea1adc9f51bcfc2a32a99b",
+      "unchanged_old_projection_sha256": "7e74fcee5c3c7f9fdf31b17a7c26f2bec6e4d890a762d692e2eeb120716d76df",
+      "original_rows_by_table": {
+        "bot_scopes": 1,
+        "bot_inbox": 1,
+        "bot_delivery": 1,
+        "bot_authorities": 1
+      },
+      "new_inbox_columns": [
+        "resume_from",
+        "resume_applied"
+      ],
+      "old_records_default_resume_columns": true,
+      "current_first_read_kept_original_file_bytes": true,
+      "original_task_and_owner_slot_preserved": true,
+      "old_author_reopened_after_extension": true,
+      "original_host_submissions": 1,
+      "original_business_frames_after_eof": {
+        "passive_frames": 1,
+        "terminal_frames": 1,
+        "proactive_frames": 0,
+        "other_business_frames": 0
+      },
+      "duplicate_extra_host_submissions": 0,
+      "duplicate_extra_final_replies": 0,
+      "settled_replays": [
+        {
+          "version": "0.1.12",
+          "completed_original_reads": [
+            [
+              "opaque-task-73",
+              "TASK_STATE_COMPLETED"
+            ],
+            [
+              "opaque-task-73",
+              "TASK_STATE_COMPLETED"
+            ]
+          ],
+          "additional_host_submissions": 0,
+          "additional_host_cancels": 0,
+          "business_frames_after_eof": {
+            "passive_frames": 0,
+            "terminal_frames": 0,
+            "proactive_frames": 0,
+            "other_business_frames": 0
+          },
+          "same_event_witness_attempts": 1,
+          "same_scope_and_original_projection_after_eof": true
+        },
+        {
+          "version": "0.1.11",
+          "completed_original_reads": [
+            [
+              "opaque-task-73",
+              "TASK_STATE_COMPLETED"
+            ],
+            [
+              "opaque-task-73",
+              "TASK_STATE_COMPLETED"
+            ]
+          ],
+          "additional_host_submissions": 0,
+          "additional_host_cancels": 0,
+          "business_frames_after_eof": {
+            "passive_frames": 0,
+            "terminal_frames": 0,
+            "proactive_frames": 0,
+            "other_business_frames": 0
+          },
+          "same_event_witness_attempts": 1,
+          "same_scope_and_original_projection_after_eof": true
+        }
+      ],
+      "subscriptions": 3,
+      "gracefully_drained_connections": 3,
+      "explicit_stop_released_lease": true,
+      "real_models_or_wecom": false
+    }
+  },
+  "reproduce": "python3 -B plugins/wecode.wecom-bot/tests/legacy_schema_readback.py <retained 0.1.11 fixture executable> <retained 0.1.12 fixture executable>",
+  "separateEvidence": {
+    "linuxOldSingleSlotMigrationAndContention": "https://github.com/TheShy715/wecode-plugins/blob/50c788f1fd14541f13051cdb6c9e0ceb0342879c/plugins/wecode.wecom-bot/validation/legacy-migration-linux.json",
+    "installedTwoBotsAndLastStop": "https://github.com/TheShy715/wecode-plugins/blob/fca7b80036072f457de7db4eeaf005b469642548/plugins/wecode.wecom-bot/validation/multibot-macos.json",
+    "installed012IndependentStatusAndStop": "https://github.com/TheShy715/wecode/blob/43eddf36e539c44f8f48e50e27a0d5090f982fc4/experiments/plugins/plugin-first/wecom-bot/package-management-macos.json"
+  },
+  "boundaries": [
+    "The first replay is witnessed as settled by the next same-event read, not by an early Stop. That next read is a witness, not another independently witnessed settlement. The post-close frame counts include both.",
+    "No active resume row is down-migrated here. No overlapping writers or old 0.1.2-to-0.1.12 path is claimed. Old 0.1.2-to-0.1.10 live lock handoff and older-author refusal retain their separate historical results.",
+    "These are retained fixture-feature executables, not installed host runs or release archives. No commercial WeCom account, credentials, chat history, or model requests are used. Actual installed management UI and commercial validation remain separate."
+  ]
+}
