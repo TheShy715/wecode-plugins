@@ -110,12 +110,17 @@ impl OwnerChannel {
         message: &str,
         text: &str,
         media: Option<InputMedia<'_>>,
+        resume_from: Option<&str>,
     ) -> Result<NativeTask, Fault> {
         self.call(
             host,
             context,
             message,
-            Operation::Send { text, media },
+            Operation::Send {
+                text,
+                media,
+                resume_from,
+            },
             None,
         )
         .await
@@ -136,9 +141,28 @@ impl OwnerChannel {
             if cancel {
                 Operation::Stop
             } else {
-                Operation::Get
+                Operation::Get { resume_from: None }
             },
             expected,
+        )
+        .await
+    }
+
+    pub(super) async fn observe_resume(
+        &self,
+        host: &Host,
+        context: &str,
+        message: &str,
+        previous: &str,
+    ) -> Result<NativeTask, Fault> {
+        self.call(
+            host,
+            context,
+            message,
+            Operation::Get {
+                resume_from: Some(previous),
+            },
+            None,
         )
         .await
     }
@@ -168,6 +192,10 @@ impl OwnerChannel {
                     media: Some(InputMedia::Png(bytes) | InputMedia::FilePng(bytes)),
                     ..
                 } => Some(STANDARD.encode(bytes)),
+                _ => None,
+            },
+            resume_from: match op {
+                Operation::Send { resume_from, .. } | Operation::Get { resume_from } => resume_from,
                 _ => None,
             },
             file: match op {
@@ -209,18 +237,23 @@ impl OwnerChannel {
         // A previous host rejects unknown JSON fields in the extractor, before
         // admission. Don't turn an arbitrary 422 or transport error into that
         // conclusion and don't retry on A2A (the owner conversation is private).
-        if (sends_image || sends_file)
+        let resumes = request.resume_from.is_some();
+        if (sends_image || sends_file || resumes)
             && status == reqwest::StatusCode::UNPROCESSABLE_ENTITY
             && std::str::from_utf8(&bytes).is_ok_and(|msg| {
                 msg.starts_with("Failed to deserialize the JSON body into the target type:")
-                    && msg.contains(if sends_file {
+                    && msg.contains(if resumes {
+                        "unknown field `resumeFrom`"
+                    } else if sends_file {
                         "unknown field `file`"
                     } else {
                         "unknown field `imagePng`"
                     })
             })
         {
-            return Err(if sends_file {
+            return Err(if resumes {
+                Fault::ResumeUpgradeNeeded
+            } else if sends_file {
                 Fault::FileUpgradeNeeded
             } else {
                 Fault::ImageUpgradeNeeded
@@ -234,30 +267,45 @@ impl OwnerChannel {
                 && body.get("admitted") == Some(&Value::Bool(false));
             let missing_model = status == reqwest::StatusCode::SERVICE_UNAVAILABLE
                 && body["code"] == "model_not_configured";
-            return Err(if rejected && missing_model {
-                Fault::ModelUnavailable
-            } else if rejected
-                && status == reqwest::StatusCode::CONFLICT
-                && body["code"] == "conversation_busy"
-            {
-                Fault::ConversationBusy
-            } else if rejected && sends_file && status.is_client_error() {
-                match body["code"].as_str() {
-                    Some("invalid_file") => Fault::InvalidFile,
-                    Some("file_quota") => Fault::FileQuota,
-                    _ => Fault::Rejected,
-                }
-            } else if rejected && sends_image && status.is_client_error() {
-                match body["code"].as_str() {
-                    Some("image_not_supported") => Fault::ModelRefusesImages,
-                    Some("invalid_image") => Fault::InvalidImage,
-                    _ => Fault::Rejected,
-                }
-            } else if rejected && status.is_client_error() {
-                Fault::Rejected
-            } else {
-                Fault::Uncertain
-            });
+            return Err(
+                if resumes && body.get("resumeApplied") == Some(&Value::Bool(true)) {
+                    if rejected {
+                        Fault::ResumeInputRejected
+                    } else {
+                        Fault::ResumeInputUnconfirmed
+                    }
+                } else if resumes && rejected && status == reqwest::StatusCode::CONFLICT {
+                    match body["code"].as_str() {
+                        Some("resume_not_ready") => Fault::ResumeNotReady,
+                        Some("resume_settling") => Fault::ResumeSettling,
+                        Some("resume_unknown_work") => Fault::ResumeUnknownWork,
+                        _ => Fault::Uncertain,
+                    }
+                } else if rejected && missing_model {
+                    Fault::ModelUnavailable
+                } else if rejected
+                    && status == reqwest::StatusCode::CONFLICT
+                    && body["code"] == "conversation_busy"
+                {
+                    Fault::ConversationBusy
+                } else if rejected && sends_file && status.is_client_error() {
+                    match body["code"].as_str() {
+                        Some("invalid_file") => Fault::InvalidFile,
+                        Some("file_quota") => Fault::FileQuota,
+                        _ => Fault::Rejected,
+                    }
+                } else if rejected && sends_image && status.is_client_error() {
+                    match body["code"].as_str() {
+                        Some("image_not_supported") => Fault::ModelRefusesImages,
+                        Some("invalid_image") => Fault::InvalidImage,
+                        _ => Fault::Rejected,
+                    }
+                } else if rejected && status.is_client_error() {
+                    Fault::Rejected
+                } else {
+                    Fault::Uncertain
+                },
+            );
         }
         receipt(body, &request, expected)
     }
@@ -279,15 +327,18 @@ enum Operation<'a> {
     Send {
         text: &'a str,
         media: Option<InputMedia<'a>>,
+        resume_from: Option<&'a str>,
     },
-    Get,
+    Get {
+        resume_from: Option<&'a str>,
+    },
     Stop,
 }
 impl<'a> Operation<'a> {
     fn segment(self) -> &'static str {
         match self {
             Self::Send { .. } => "send",
-            Self::Get => "get",
+            Self::Get { .. } => "get",
             Self::Stop => "stop",
         }
     }
@@ -302,6 +353,8 @@ struct Envelope<'a> {
     workspace_binding: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     text: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    resume_from: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     image_png: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -459,6 +512,14 @@ mod tests {
                 ("send","422 Unprocessable Entity",json!("unclassified error")),
                 ("send","409 Conflict",json!({"admitted":false,"code":"conversation_busy"})),
                 ("send","409 Conflict",json!({"code":"conversation_busy"})),
+                ("send","409 Conflict",json!({"admitted":false,"code":"resume_settling"})),
+                ("send","409 Conflict",json!({"admitted":false,"code":"resume_unknown_work"})),
+                ("send","503 Service Unavailable",json!({"resumeApplied":true,"admitted":false,"code":"model_not_configured"})),
+                ("send","503 Service Unavailable",json!({"resumeApplied":true,"code":"resume_input_unconfirmed"})),
+                ("send","422 Unprocessable Entity",json!("Failed to deserialize the JSON body into the target type: unknown field `resumeFrom`, expected …")),
+                ("send","502 Bad Gateway",json!("unclassified transport response")),
+                ("get","409 Conflict",json!({"resumeApplied":true,"code":"resume_input_unconfirmed"})),
+                ("get","200 OK",json!({"source":"owner","context":"conversation","message":"delivery","threadId":"thread","runId":"new-run","status":"completed","text":"remaining effect finished"})),
             ].into_iter().enumerate() {
                 let (mut socket, _) = server.accept().unwrap();
                 socket
@@ -494,9 +555,14 @@ mod tests {
                 assert!(body.get("tools").is_none() && body.get("workingDirectory").is_none());
                 assert_eq!(
                     body.get("text").and_then(Value::as_str),
-                    (operation == "send").then_some(if index < 5 { "Open my project" } else { "" })
+                    (operation == "send").then_some(match index {
+                        0..5=> "Open my project",
+                        5..12=> "",
+                        _=> "finish the confirmed work",
+                    })
                 );
-                assert_eq!(body.get("imagePng").and_then(Value::as_str), (index >= 5).then_some("UE5H"));
+                assert_eq!(body.get("imagePng").and_then(Value::as_str), (5..12).contains(&index).then_some("UE5H"));
+                assert_eq!(body.get("resumeFrom").and_then(Value::as_str), (index >= 12).then_some("previous-event"));
                 let bytes = response.as_str().map(String::from).unwrap_or_else(|| response.to_string());
                 write!(socket,"HTTP/1.1 {http}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{bytes}",bytes.len()).unwrap();
             }
@@ -508,7 +574,16 @@ mod tests {
             "a9ceae84-b7c9-49ab-9d37-cf17ceb90932".into(),
         )
         .unwrap();
-        let send = || channel.send(&host, "conversation", "delivery", "Open my project", None);
+        let send = || {
+            channel.send(
+                &host,
+                "conversation",
+                "delivery",
+                "Open my project",
+                None,
+                None,
+            )
+        };
         let started = send().await.ok().unwrap();
         assert_eq!(started.receipt.state, State::Working);
         let found = channel
@@ -544,6 +619,7 @@ mod tests {
                 "delivery",
                 "",
                 Some(InputMedia::Png(b"PNG")),
+                None,
             )
         };
         assert_eq!(
@@ -556,6 +632,32 @@ mod tests {
         assert!(matches!(image().await, Err(Fault::Uncertain)));
         assert!(matches!(image().await, Err(Fault::ConversationBusy)));
         assert!(matches!(image().await, Err(Fault::Uncertain)));
+        let resume = || {
+            channel.send(
+                &host,
+                "conversation",
+                "delivery",
+                "finish the confirmed work",
+                None,
+                Some("previous-event"),
+            )
+        };
+        assert!(matches!(resume().await, Err(Fault::ResumeSettling)));
+        assert!(matches!(resume().await, Err(Fault::ResumeUnknownWork)));
+        assert!(matches!(resume().await, Err(Fault::ResumeInputRejected)));
+        assert!(matches!(resume().await, Err(Fault::ResumeInputUnconfirmed)));
+        assert!(matches!(resume().await, Err(Fault::ResumeUpgradeNeeded)));
+        assert!(matches!(resume().await, Err(Fault::Uncertain)));
+        let observe =
+            || channel.observe_resume(&host, "conversation", "delivery", "previous-event");
+        assert!(matches!(
+            observe().await,
+            Err(Fault::ResumeInputUnconfirmed)
+        ));
+        assert_eq!(
+            observe().await.ok().unwrap().receipt.text,
+            "remaining effect finished"
+        );
         capture.join().unwrap();
     }
     #[test]
@@ -566,6 +668,7 @@ mod tests {
             message: "delivery-a",
             workspace_binding: "a9ceae84-b7c9-49ab-9d37-cf17ceb90932",
             text: Some("current directory"),
+            resume_from: None,
             image_png: None,
             file: None,
         };

@@ -21,6 +21,7 @@ from installed import BOT, DUMMY, MEMBER, PKG, Synthetic, api, binary_setup, dum
 from native_panel import Tui, label, open_plugins
 import ordinary_memory as memory
 import ordinary_controls as controls
+import ordinary_resume as recovery
 from owner_workspace_ui import accepted, choose, close_private_windows
 
 
@@ -142,6 +143,7 @@ class Fixed(http.server.BaseHTTPRequestHandler):
         pass
 
     def do_POST(self):
+        user = None
         try:
             data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             declarations = [spec["function"]["name"] for spec in data["tools"]]
@@ -174,6 +176,8 @@ class Fixed(http.server.BaseHTTPRequestHandler):
                 else:
                     assert n == 4 and json.loads(receipts[-1])["value"]["created"] is True, receipts[-1]
                     message = {"role":"assistant","content":"The checked report is intake-report.txt."}
+            elif user in recovery.MODEL_USERS:
+                message = recovery.reply(self.server, user, messages, receipts, declarations, tool, QUESTION["questions"])
             elif controls.FIRST.fullmatch(user) or user in (controls.CORRECTION, controls.FRESH):
                 message = controls.reply(user, messages, receipts, declarations, tool)
             elif user in (memory.FIRST,memory.LOCAL,memory.RETURN):
@@ -203,7 +207,11 @@ class Fixed(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length",str(len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            if user != recovery.UNKNOWN or not self.server.release.is_set():
+                raise
 
 
 async def run(root, args):
@@ -216,6 +224,7 @@ async def run(root, args):
     launcher = Path(kit["app"]).parent/"wecode"
     model = http.server.ThreadingHTTPServer(("127.0.0.1",0),Fixed)
     model.observed, model.errors = [], []
+    model.release = threading.Event()
     model.guide_id = "GUIDE-" + os.urandom(6).hex()
     model.require_absent = args.scenario == "old-questions"
     threading.Thread(target=model.serve_forever,daemon=True).start()
@@ -266,14 +275,19 @@ async def run(root, args):
         started=True
         assert manage("start")["start_requested"]
         await peer.wait(lambda: peer.active is not None,"owner subscription")
-        if args.scenario == "controls":
+        if args.scenario in ("controls", "resume", "resume-local-wins", "resume-old-host"):
             def open_history_tui():
                 nonlocal observer
                 observer = Tui(root, launcher, profile, env, "controls-history.sock", cwd=project)
                 return observer
 
-            facts = await controls.check(peer, open_history_tui, model, base, project, daemon, manage,
-                                         f"Batch QA-{os.urandom(4).hex()}: create a stock label for 13.")
+            if args.scenario == "controls":
+                facts = await controls.check(peer, open_history_tui, model, base, project, daemon, manage,
+                                             f"Batch QA-{os.urandom(4).hex()}: create a stock label for 13.")
+            else:
+                facts = await recovery.check(peer, tui, open_history_tui, model, base, project, manage,
+                                             local_wins=args.scenario == "resume-local-wins",
+                                             old_host=args.scenario == "resume-old-host")
             return dict(scenario=args.scenario, app_sha256=sha(app), launcher_sha256=sha(launcher),
                         tui_sha256=sha(app.with_name("wecode-tui")), plugin_sha256=sha(args.fixture_bin),
                         installed_seal=seal, ordinary_native_session=True,
@@ -337,14 +351,14 @@ async def run(root, args):
         windows = [window for window in (tui, observer) if window is not None]
         if windows:
             await close_private_windows(windows, base)
-        wire.close(); await wire.wait_closed(); model.shutdown(); model.server_close()
+        wire.close(); await wire.wait_closed(); model.release.set(); model.shutdown(); model.server_close()
 
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--launcher",required=True,type=Path)
     parser.add_argument("--fixture-bin",required=True,type=Path)
-    parser.add_argument("--scenario",choices=["skill","old-questions","questions","memory","controls"],required=True)
+    parser.add_argument("--scenario",choices=["skill","old-questions","questions","memory","controls","resume","resume-local-wins","resume-old-host"],required=True)
     parser.add_argument("--web-probe",type=Path,help="Optional installed-ordinary-question.mjs companion (Chrome)")
     opts=parser.parse_args()
     opts.launcher=opts.launcher.resolve(strict=True); opts.fixture_bin=opts.fixture_bin.resolve(strict=True)

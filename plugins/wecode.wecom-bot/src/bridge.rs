@@ -206,6 +206,12 @@ impl Action {
         }
     }
 }
+/// An explicit continuation supplies a new input, not permission to retry the old one.
+fn resume_input(text: &str) -> Option<&str> {
+    let rest = text.trim_start().strip_prefix("/resume")?;
+    (rest.is_empty() || rest.starts_with(char::is_whitespace)).then(|| rest.trim_start())
+}
+
 pub(crate) struct Key {
     pub scope: String,
     pub event: String,
@@ -394,7 +400,7 @@ impl Bridge {
                 )?);
             } else {
                 // Snapshot original target immediately. Never let Stop name a later task.
-                ready = Some(self.db.admit(&k, act, fence, self.no_tools(v))?);
+                ready = Some(self.db.admit(&k, act, fence, self.no_tools(v), false)?);
             }
         }
         Ok(Prepared {
@@ -503,7 +509,8 @@ impl Bridge {
                     if act == Action::Stop
                         && let Some(e) = r.target.as_deref()
                     {
-                        self.cancel_once(&self.db.get(e)?).await?;
+                        let original = self.resolve_resume(self.db.get(e)?).await?;
+                        self.cancel_once(&original).await?;
                     }
                     self.read(r, false).await
                 }
@@ -524,6 +531,22 @@ impl Bridge {
         if let Some(row) = self.db.original(&k)? {
             return self.read(row, true).await;
         }
+        let resume_text = if image.is_none() {
+            resume_input(&v.text)
+        } else {
+            None
+        };
+        if resume_text.is_some_and(str::is_empty) {
+            let row = self.db.refuse(&k, self.no_tools(v), Some("resume_usage"))?;
+            return self.read(row, false).await;
+        }
+        if resume_text.is_some() && (v.group.is_some() || self.host.native.is_none()) {
+            // Never route a continuation through A2A or through a group grant.
+            let row = self
+                .db
+                .refuse(&k, self.no_tools(v), Some("resume_not_ready"))?;
+            return self.read(row, false).await;
+        }
         let api = self
             .host
             .route(&self.db, v.group.is_none(), image.is_some())
@@ -533,12 +556,27 @@ impl Bridge {
             if !still_current() {
                 return Err(BridgeError::Denied);
             }
-            match self.db.admit(&k, act, fence, self.no_tools(v))? {
+            match self
+                .db
+                .admit(&k, act, fence, self.no_tools(v), resume_text.is_some())?
+            {
                 Admission::Original(row) => return self.read(row, true).await,
                 Admission::New(row) => {
+                    let previous = row
+                        .resume_from
+                        .as_deref()
+                        .map(|event| self.db.get(event))
+                        .transpose()?;
                     return match self
                         .host
-                        .send(&api, &row.event, &row.context, &v.text, image.map(|i| i.0))
+                        .send(
+                            &api,
+                            &row.event,
+                            &row.context,
+                            resume_text.unwrap_or(&v.text),
+                            image.map(|i| i.0),
+                            previous.as_ref(),
+                        )
                         .await
                     {
                         Ok(t) => {
@@ -555,37 +593,41 @@ impl Bridge {
                             Ok(reply)
                         }
                         Err(err) => {
-                            match err {
-                                Fault::ConversationBusy => self
-                                    .db
-                                    .rejected_before_admission(&row.event, "conversation_busy")?,
-                                Fault::ModelUnavailable => self
-                                    .db
-                                    .rejected_before_admission(&row.event, "model_unavailable")?,
-                                Fault::ModelRefusesImages => self
-                                    .db
-                                    .rejected_before_admission(&row.event, "image_not_supported")?,
-                                Fault::InvalidImage => self
-                                    .db
-                                    .rejected_before_admission(&row.event, "invalid_image")?,
-                                Fault::ImageUpgradeNeeded => self.db.rejected_before_admission(
+                            let known_refusal = match err {
+                                Fault::ConversationBusy => Some("conversation_busy"),
+                                Fault::ModelUnavailable => Some("model_unavailable"),
+                                Fault::ModelRefusesImages => Some("image_not_supported"),
+                                Fault::InvalidImage => Some("invalid_image"),
+                                Fault::ImageUpgradeNeeded => Some("image_upgrade_needed"),
+                                Fault::InvalidFile => Some("invalid_file"),
+                                Fault::FileQuota => Some("file_quota"),
+                                Fault::FileUpgradeNeeded => Some("file_upgrade_needed"),
+                                Fault::ResumeNotReady => Some("resume_not_ready"),
+                                Fault::ResumeSettling => Some("resume_settling"),
+                                Fault::ResumeUnknownWork => Some("resume_unknown_work"),
+                                Fault::ResumeUpgradeNeeded => Some("resume_upgrade_needed"),
+                                Fault::ResumeInputRejected => Some("resume_input_rejected"),
+                                Fault::Rejected
+                                | Fault::Uncertain
+                                | Fault::ResumeInputUnconfirmed => None,
+                            };
+                            if let Some(reason) = known_refusal {
+                                self.db.rejected_before_admission(&row.event, reason)?;
+                            } else {
+                                self.db.lost_send(
                                     &row.event,
-                                    "image_upgrade_needed",
-                                )?,
-                                Fault::InvalidFile => self
-                                    .db
-                                    .rejected_before_admission(&row.event, "invalid_file")?,
-                                Fault::FileQuota => self
-                                    .db
-                                    .rejected_before_admission(&row.event, "file_quota")?,
-                                Fault::FileUpgradeNeeded => self
-                                    .db
-                                    .rejected_before_admission(&row.event, "file_upgrade_needed")?,
-                                Fault::Rejected | Fault::Uncertain => self
-                                    .db
-                                    .lost_send(&row.event, matches!(err, Fault::Rejected))?,
+                                    matches!(err, Fault::Rejected),
+                                    matches!(err, Fault::ResumeInputUnconfirmed),
+                                )?;
                             }
-                            self.read(self.db.get(&row.event)?, false).await
+                            if row.resume_from.is_some() {
+                                let resolved =
+                                    self.resolve_resume(self.db.get(&row.event)?).await?;
+                                self.cancel_once(&resolved).await?;
+                                self.render(resolved.clone(), resolved, false).await
+                            } else {
+                                self.read(self.db.get(&row.event)?, false).await
+                            }
                         }
                     };
                 }
@@ -593,20 +635,25 @@ impl Bridge {
                     if prev.task.is_some()
                         && let Some(r) = self.refresh(&prev).await?
                         && r.state != State::Working
+                        && (resume_text.is_none() || r.state != State::Unknown)
                     {
                         continue;
                     }
                     if prev.task.is_none() || tokio::time::Instant::now() >= until {
-                        return self.refuse(&k, v).await;
+                        return self.refuse(&k, v, resume_text.is_some()).await;
                     }
                     tokio::time::sleep(Duration::from_millis(300)).await;
                 }
-                Admission::Refused => return self.refuse(&k, v).await,
+                Admission::Refused => return self.refuse(&k, v, resume_text.is_some()).await,
             }
         }
     }
-    async fn refuse(&self, k: &Key, input: &Inbound) -> Result<Reply, BridgeError> {
-        let row = self.db.refuse(k, self.no_tools(input))?;
+    async fn refuse(&self, k: &Key, input: &Inbound, resume: bool) -> Result<Reply, BridgeError> {
+        let row = self.db.refuse(
+            k,
+            self.no_tools(input),
+            resume.then_some("resume_not_ready"),
+        )?;
         self.read(row, false).await
     }
     /// Read the task **bound to this incoming event**, not a caller-selected task or a newer turn.
@@ -664,11 +711,40 @@ impl Bridge {
         }
         Ok(true)
     }
+    async fn resolve_resume(&self, row: Row) -> Result<Row, BridgeError> {
+        if row.state != "unknown" || row.task.is_some() {
+            return Ok(row);
+        }
+        let Some(previous) = row.resume_from.as_deref() else {
+            return Ok(row);
+        };
+        let previous = self.db.get(previous)?;
+        if previous.context != row.context {
+            return Err(BridgeError::Storage);
+        }
+        match self.host.observe_resume(&row, &previous).await {
+            Ok(t) => {
+                self.db.save_task(&row.event, &t.id, t.state)?;
+                self.db.get(&row.event)
+            }
+            Err(Fault::ResumeInputUnconfirmed) => {
+                self.db.confirm_resumed(&row.event)?;
+                self.db.get(&row.event)
+            }
+            Err(_) => Ok(row),
+        }
+    }
+
     async fn read(&self, row: Row, replay: bool) -> Result<Reply, BridgeError> {
         let original = match row.target.as_deref() {
             Some(e) => self.db.get(e)?,
             None => row.clone(),
         };
+        let original = self.resolve_resume(original).await?;
+        self.render(row, original, replay).await
+    }
+
+    async fn render(&self, row: Row, original: Row, replay: bool) -> Result<Reply, BridgeError> {
         let canned = match original.state.as_str() {
             "new" => Some((State::New, "已开始新会话。")),
             "new_after_unconfirmed" => {
@@ -687,9 +763,37 @@ impl Bridge {
                 State::Unknown,
                 if row.action == "stop" {
                     "已请求停止，但还不能确认任务是否已停止。"
+                } else if original.resume_applied {
+                    "原会话的恢复已确认，但未能确认这条新要求是否提交。请先在本机查看，不会自动重发。"
+                } else if original.resume_from.is_some() {
+                    "这条继续请求的结果暂未确认。请先在本机查看，不会自动重发。"
                 } else {
                     "这条消息的结果暂未确认，不会自动重发。可以直接发新消息继续。"
                 },
+            )),
+            "resume_usage" => Some((
+                State::Busy,
+                "要在已停止的原会话继续，请发 /resume 加上下一步要求。",
+            )),
+            "resume_not_ready" => Some((
+                State::Busy,
+                "当前没有可继续的原会话。这条没有提交。请在本人私聊中等待停止结算，或在 WeCode 查看原任务。",
+            )),
+            "resume_settling" => Some((
+                State::Busy,
+                "上一轮正在停止，这条没有提交。等停止结算后，请发 /resume 加上下一步要求。",
+            )),
+            "resume_unknown_work" => Some((
+                State::Busy,
+                "上一轮仍有未确认的操作，不能继续原会话。这条没有提交，也不会重跑旧操作。请先在 WeCode 核对。",
+            )),
+            "resume_upgrade_needed" => Some((
+                State::Failed,
+                "当前 WeCode 版本不支持从企微继续原会话，这条没有提交。请更新后再试。",
+            )),
+            "resume_input_rejected" => Some((
+                State::Busy,
+                "原会话的恢复已确认，但这条新要求没有提交。请在 WeCode 查看当前状态，再发一条新消息。",
             )),
             "model_unavailable" => Some((
                 State::Failed,
@@ -742,6 +846,9 @@ impl Bridge {
                 // answer that the user just asked us not to send.
                 ("stop", State::Completed) => "任务已结束；已完成的操作不会回滚。".into(),
                 ("stop", State::Working) => "已请求停止，WeCode 尚未确认。".into(),
+                ("stop", State::Canceled) if ordinary_task_reference(&t.id).is_some() => {
+                    "已请求停止。等原会话结算后，可发 /resume 加上下一步要求继续。".into()
+                }
                 _ => t.text,
             };
             let mut reply = Self::reply(&row, &original, replay, t.state, text);

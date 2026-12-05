@@ -1,6 +1,6 @@
 //! Public, owner-selected local A2A. No ambient tools, proxies, redirects or name-based discovery.
 use super::{BridgeError, State, valid_id};
-use crate::ledger::Ledger;
+use crate::ledger::{Ledger, Row};
 use reqwest::{Client, Response, Url, redirect};
 use serde_json::{Value, json};
 use std::{net::IpAddr, time::Duration};
@@ -43,6 +43,12 @@ pub(super) enum Fault {
     FileUpgradeNeeded,
     InvalidFile,
     FileQuota,
+    ResumeNotReady,
+    ResumeSettling,
+    ResumeUnknownWork,
+    ResumeUpgradeNeeded,
+    ResumeInputRejected,
+    ResumeInputUnconfirmed,
     Uncertain,
 }
 async fn json_body(mut r: Response, max: usize) -> Result<Value, BridgeError> {
@@ -244,12 +250,35 @@ impl Host {
         context: &str,
         text: &str,
         media: Option<super::InputMedia<'_>>,
+        previous: Option<&Row>,
     ) -> Result<Task, Fault> {
         match route {
-            Route::Ordinary(channel) => channel
-                .send(self, context, event, text, media)
-                .await
-                .map(native::NativeTask::stored),
+            Route::Ordinary(channel) => {
+                let original = previous
+                    .map(|row| {
+                        row.task
+                            .as_deref()
+                            .and_then(NativeReference::parse)
+                            .ok_or(Fault::ResumeNotReady)
+                    })
+                    .transpose()?;
+                let task = channel
+                    .send(
+                        self,
+                        context,
+                        event,
+                        text,
+                        media,
+                        previous.map(|p| p.event.as_str()),
+                    )
+                    .await?;
+                if original.is_some_and(|p| task.thread_id != p.thread || task.receipt.id == p.run)
+                {
+                    return Err(Fault::Uncertain);
+                }
+                Ok(task.stored())
+            }
+            Route::A2a(_) if previous.is_some() => Err(Fault::ResumeNotReady),
             Route::A2a(api) => {
                 let png = match media {
                     None => None,
@@ -261,6 +290,22 @@ impl Host {
                 self.send_a2a(api, event, context, text, png).await
             }
         }
+    }
+
+    pub async fn observe_resume(&self, row: &Row, previous: &Row) -> Result<Task, Fault> {
+        let channel = self.native.as_ref().ok_or(Fault::ResumeNotReady)?;
+        let original = previous
+            .task
+            .as_deref()
+            .and_then(NativeReference::parse)
+            .ok_or(Fault::ResumeNotReady)?;
+        let task = channel
+            .observe_resume(self, &row.context, &row.event, &previous.event)
+            .await?;
+        if task.thread_id != original.thread || task.receipt.id == original.run {
+            return Err(Fault::Uncertain);
+        }
+        Ok(task.stored())
     }
 
     async fn send_a2a(

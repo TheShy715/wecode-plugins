@@ -19,6 +19,8 @@ pub(crate) struct Row {
     pub state: String,
     pub target: Option<String>,
     pub action: String,
+    pub resume_from: Option<String>,
+    pub resume_applied: bool,
 }
 impl Row {
     pub fn live(&self) -> bool {
@@ -49,7 +51,7 @@ pub(crate) enum Admission {
     Wait(Row),
     Refused,
 }
-const FIELDS: &str = "event,context,task,state,target,action";
+const FIELDS: &str = "event,context,task,state,target,action,resume_from,resume_applied";
 fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
     Ok(Row {
         event: r.get(0)?,
@@ -58,6 +60,8 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
         state: r.get(3)?,
         target: r.get(4)?,
         action: r.get(5)?,
+        resume_from: r.get(6)?,
+        resume_applied: r.get(7)?,
     })
 }
 impl From<rusqlite::Error> for BridgeError {
@@ -91,19 +95,35 @@ impl Ledger {
             Err(_) => return Err(BridgeError::Storage),
         }
         let ledger = Self(path.to_owned());
-        ledger.conn()?.execute_batch(
+        ledger.tx(|t| {
+            t.execute_batch(
             "CREATE TABLE IF NOT EXISTS bot_scopes (
                  scope TEXT PRIMARY KEY, context TEXT NOT NULL, newest TEXT, fence INTEGER NOT NULL DEFAULT 0);
              CREATE TABLE IF NOT EXISTS bot_inbox (
                  event TEXT PRIMARY KEY, scope TEXT NOT NULL REFERENCES bot_scopes(scope), digest TEXT NOT NULL,
                  origin_generation TEXT NOT NULL, context TEXT NOT NULL, action TEXT NOT NULL,
                  target TEXT REFERENCES bot_inbox(event), task TEXT, state TEXT NOT NULL,
-                 stop INTEGER NOT NULL DEFAULT 0);
+                 stop INTEGER NOT NULL DEFAULT 0, resume_from TEXT REFERENCES bot_inbox(event),
+                 resume_applied INTEGER NOT NULL DEFAULT 0);
              CREATE INDEX IF NOT EXISTS bot_inflight ON bot_inbox(state) WHERE state IN ('sending','working','unknown');
              CREATE TABLE IF NOT EXISTS bot_delivery (
                  event TEXT NOT NULL REFERENCES bot_inbox(event),phase TEXT NOT NULL,status TEXT NOT NULL,
                  PRIMARY KEY(event,phase));
              CREATE TABLE IF NOT EXISTS bot_authorities (slot TEXT PRIMARY KEY, origin TEXT NOT NULL, peer TEXT);")?;
+            // Old readers still see an ordinary unknown receipt and cannot resend it. Only
+            // the newer reader can resolve its original phase over a read-only host request.
+            for (name, sql) in [
+                ("resume_from","ALTER TABLE bot_inbox ADD COLUMN resume_from TEXT REFERENCES bot_inbox(event)"),
+                ("resume_applied","ALTER TABLE bot_inbox ADD COLUMN resume_applied INTEGER NOT NULL DEFAULT 0"),
+            ] {
+                let exists:bool=t.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM pragma_table_info('bot_inbox') WHERE name=?1)",
+                    [name],|r|r.get(0),
+                )?;
+                if !exists { t.execute(sql,[])?; }
+            }
+            Ok(())
+        })?;
         Ok(ledger)
     }
     /// Read only the source ledger's currently selected task in an authorized
@@ -223,7 +243,14 @@ impl Ledger {
             .optional()?
             .unwrap_or(0))
     }
-    pub fn admit(&self, k: &Key, act: Action, fence: i64, no_tools: bool) -> Result<Admission> {
+    pub fn admit(
+        &self,
+        k: &Key,
+        act: Action,
+        fence: i64,
+        no_tools: bool,
+        resume: bool,
+    ) -> Result<Admission> {
         self.tx(|t|{
             if let Some(r)=Self::checked(t,k)? {return Ok(Admission::Original(r))}
             let initial=hash("ctx",&[&k.scope,"initial"]);
@@ -231,17 +258,25 @@ impl Ledger {
             let (mut context,now):(String,i64)=t.query_row("SELECT context,fence FROM bot_scopes WHERE scope=?1",[&k.scope],|r|Ok((r.get(0)?,r.get(1)?)))?;
             let current=Self::cur(t,&k.scope)?;
             let mut target=None;
+            let mut previous=None;
             let state=match act {
                 Action::Submit=>{
                     if now!=fence {return Ok(Admission::Refused)}
+                    if let Some(c)=current.as_ref()
+                        && (matches!(c.state.as_str(), "sending" | "working")
+                            || (resume && c.state=="unknown" && c.task.is_some()))
+                    {
+                        return Ok(Admission::Wait(c.clone()));
+                    }
                     let mut fork=false;
-                    if let Some(c)=current.as_ref() {
-                        if matches!(c.state.as_str(), "sending" | "working") {
-                            return Ok(Admission::Wait(c.clone()));
-                        }
-                        // Never resume an uncertain or unsuccessful task. A separate
-                        // incoming event can open a new context; the old receipt stays
-                        // immutable. Guard an identical effectful request nonetheless.
+                    if resume {
+                        // This is a candidate, not permission to resume. The host checks its
+                        // own latest input, stop, workspace, dispatch settlement and epoch.
+                        previous=current.filter(|c| c.context==context && c.state=="canceled"
+                            && c.task.as_deref().and_then(crate::bridge::ordinary_task_reference).is_some()).map(|c|c.event);
+                        if previous.is_none() { return Ok(Admission::Refused); }
+                    } else if let Some(c)=current.as_ref() {
+                        // Ordinary messages never unlock a stopped or uncertain task.
                         fork = c.state!="completed";
                         if fork && !no_tools && (c.unconfirmed_submission() || c.task.is_some()) {
                             let same:bool=t.query_row("SELECT digest=?2 FROM bot_inbox WHERE event=?1",
@@ -284,20 +319,26 @@ impl Ledger {
                     } else {"idle"}
                 }
             };
-            t.execute("INSERT INTO bot_inbox(event,scope,digest,origin_generation,context,action,target,state)
-                       VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",params![k.event,k.scope,k.digest,k.generation,context,act.as_str(),target,state])?;
+            t.execute("INSERT INTO bot_inbox(event,scope,digest,origin_generation,context,action,target,state,resume_from)
+                       VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",params![k.event,k.scope,k.digest,k.generation,context,act.as_str(),target,state,previous])?;
             if act==Action::Submit {t.execute("UPDATE bot_scopes SET newest=?1 WHERE scope=?2",params![k.event,k.scope])?;}
             Ok(Admission::New(Self::lookup(t,&k.event)?.ok_or(BridgeError::Storage)?))
         })
     }
-    pub fn refuse(&self, k: &Key, no_tools: bool) -> Result<Row> {
+    pub fn refuse(&self, k: &Key, no_tools: bool, reason: Option<&'static str>) -> Result<Row> {
         self.tx(|t| {
             if let Some(r) = Self::checked(t, k)? {
                 return Ok(r);
             }
+            let initial = hash("ctx", &[&k.scope, "initial"]);
+            t.execute(
+                "INSERT OR IGNORE INTO bot_scopes(scope,context) VALUES(?1,?2)",
+                params![k.scope, initial],
+            )?;
             let previous = Self::cur(t, &k.scope)?;
             let repeated = if let Some(row) = previous.as_ref().filter(|r| {
-                !no_tools
+                reason.is_none()
+                    && !no_tools
                     && (r.unconfirmed_submission()
                         || (!r.live() && r.state != "completed" && r.task.is_some()))
             }) {
@@ -309,11 +350,11 @@ impl Ledger {
             } else {
                 false
             };
-            let state = if repeated {
+            let state = reason.unwrap_or(if repeated {
                 "blocked_unconfirmed"
             } else {
                 "busy"
-            };
+            });
             t.execute(
                 "INSERT INTO bot_inbox(event,scope,digest,origin_generation,context,action,state)
                SELECT ?1,scope,?2,?3,context,'submit',?5 FROM bot_scopes WHERE scope=?4",
@@ -349,13 +390,25 @@ impl Ledger {
         Ok(())
     }
 
-    pub fn lost_send(&self, key: &str, definite: bool) -> Result<()> {
+    pub fn lost_send(&self, key: &str, definite: bool, resume_applied: bool) -> Result<()> {
         self.conn()?.execute(
-            "UPDATE bot_inbox SET state=?2 WHERE event=?1 AND state='sending'",
-            params![key, if definite { "failed" } else { "unknown" }],
+            "UPDATE bot_inbox SET state=?2,resume_applied=?3 WHERE event=?1 AND state='sending'",
+            params![
+                key,
+                if definite { "failed" } else { "unknown" },
+                resume_applied
+            ],
         )?;
         Ok(())
     }
+    pub fn confirm_resumed(&self, key: &str) -> Result<()> {
+        self.conn()?.execute(
+            "UPDATE bot_inbox SET resume_applied=1 WHERE event=?1 AND state='unknown' AND resume_from IS NOT NULL AND resume_applied=0",
+            [key],
+        )?;
+        Ok(())
+    }
+
     pub fn rejected_before_admission(&self, key: &str, reason: &'static str) -> Result<()> {
         self.tx(|t| {
             if t.execute(
@@ -368,9 +421,11 @@ impl Ledger {
                 t.execute(
                     "UPDATE bot_scopes SET newest=(SELECT r.event FROM bot_inbox r
                         WHERE r.scope=bot_scopes.scope AND r.context=bot_scopes.context
-                        AND r.action='submit' AND r.state='completed'
-                        AND r.rowid<(SELECT rowid FROM bot_inbox WHERE event=?1)
-                        ORDER BY r.rowid DESC LIMIT 1) WHERE newest=?1",
+                        AND r.action='submit'
+                        AND ((entry.resume_from IS NULL AND r.state='completed')
+                             OR (r.event=entry.resume_from AND r.state='canceled'))
+                        AND r.rowid<entry.rowid ORDER BY r.rowid DESC LIMIT 1)
+                     FROM bot_inbox entry WHERE newest=?1 AND entry.event=?1",
                     [key],
                 )?;
             }
@@ -527,6 +582,84 @@ mod stage_tests {
     use super::*;
 
     #[test]
+    fn explicit_resume_preserves_old_receipt_and_restores_only_a_known_refusal() {
+        let dir = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+        let path = dir.path().join("old-ledger.sqlite");
+        let raw = Connection::open(&path).unwrap();
+        raw.execute_batch("CREATE TABLE bot_scopes(scope TEXT PRIMARY KEY, context TEXT NOT NULL, newest TEXT,
+            fence INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE bot_inbox(event TEXT PRIMARY KEY, scope TEXT NOT NULL REFERENCES bot_scopes(scope),
+            digest TEXT NOT NULL,origin_generation TEXT NOT NULL,context TEXT NOT NULL,action TEXT NOT NULL,
+            target TEXT REFERENCES bot_inbox(event),task TEXT,state TEXT NOT NULL,stop INTEGER NOT NULL DEFAULT 0);
+            INSERT INTO bot_scopes(scope,context,newest,fence) VALUES('owner','original-context','initial',1);
+            INSERT INTO bot_inbox(event,scope,digest,origin_generation,context,action,task,state,stop)
+            VALUES('initial','owner','body-original','gen','original-context','submit',
+                'ordinary-v1:same-thread:stopped-run','canceled',2);").unwrap();
+        drop(raw);
+        let db = Ledger::open(&path).unwrap();
+        let key = |event: &str| Key {
+            scope: "owner".into(),
+            event: event.into(),
+            digest: format!("body-{event}"),
+            generation: "new-generation".into(),
+        };
+        let original = db.get("initial").unwrap();
+        assert_eq!(original.state, "canceled");
+        assert!(original.resume_from.is_none() && !original.resume_applied);
+
+        let refused = key("new-rejected");
+        assert!(matches!(
+            db.admit(&refused, Action::Submit, 0, false, true).unwrap(),
+            Admission::Refused
+        ));
+        let Admission::New(entry) = db.admit(&refused, Action::Submit, 1, false, true).unwrap()
+        else {
+            panic!("original candidate")
+        };
+        assert_eq!(entry.context, original.context);
+        assert_eq!(entry.resume_from.as_deref(), Some(original.event.as_str()));
+        db.rejected_before_admission(&entry.event, "resume_input_rejected")
+            .unwrap();
+        assert_eq!(db.operator_head("owner").unwrap().unwrap().event, "initial");
+        assert!(
+            matches!(db.admit(&refused, Action::Submit, 1, false, true).unwrap(),Admission::Original(row)
+            if row.state=="resume_input_rejected")
+        );
+
+        let lost = key("next-unconfirmed");
+        assert!(matches!(
+            db.admit(&lost, Action::Submit, 1, false, true).unwrap(),
+            Admission::New(_)
+        ));
+        drop(db);
+        let db = Ledger::open(&path).unwrap();
+        db.recover_interrupted_sends().unwrap();
+        let replay = db.original(&lost).unwrap().unwrap();
+        assert_eq!(replay.state, "unknown");
+        assert_eq!(replay.resume_from.as_deref(), Some("initial"));
+        assert!(!replay.resume_applied);
+        db.confirm_resumed(&lost.event).unwrap();
+        assert!(db.get(&lost.event).unwrap().resume_applied);
+        assert!(matches!(
+            db.admit(&key("other"), Action::Submit, 1, false, true)
+                .unwrap(),
+            Admission::Refused
+        ));
+        // A late definite refusal doesn't replace a newer selection or wipe unknown evidence.
+        db.rejected_before_admission(&lost.event, "resume_input_rejected")
+            .unwrap();
+        assert_eq!(
+            Ledger::cur(&db.conn().unwrap(), "owner")
+                .unwrap()
+                .unwrap()
+                .event,
+            lost.event
+        );
+        assert_eq!(db.get("initial").unwrap().task, original.task);
+        assert_eq!(db.get("initial").unwrap().state, "canceled");
+    }
+
+    #[test]
     fn each_phase_requires_a_confirmed_predecessor_and_the_same_live_task() {
         let dir = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
         let db = Ledger::open(&dir.path().join("events.sqlite")).unwrap();
@@ -536,7 +669,7 @@ mod stage_tests {
             digest: "body".into(),
             generation: "gen".into(),
         };
-        db.admit(&k, Action::Submit, 0, false).unwrap();
+        db.admit(&k, Action::Submit, 0, false, false).unwrap();
         db.save_task(&k.event, "original", State::Working).unwrap();
         let step = |previous, next| {
             db.begin_phase_update(&k.event, "original", previous, next)
@@ -561,7 +694,7 @@ mod stage_tests {
             digest: "stop".into(),
             generation: "gen".into(),
         };
-        db.admit(&stop, Action::Stop, 0, false).unwrap();
+        db.admit(&stop, Action::Stop, 0, false, false).unwrap();
         assert!(!step("stream_open", "stream_2"));
     }
 }
