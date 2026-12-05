@@ -4,7 +4,7 @@ use crate::{
     bridge::{Action, Bridge, GroupGrant, Inbound, Policy, Prepared, Reply, State, WorkPhase},
     config::{Phase, StateDir},
     media::{Attachment, Delivery, IncomingPng, Kind, MediaRef, Origins, ReceivedFile},
-    notifications::Notifications,
+    notifications::{FileNotice, Notifications, Pending},
     reply::{ReplyTarget, STREAM_BYTES},
     wire::{self, Endpoint, Event, Status, Wire},
 };
@@ -173,8 +173,8 @@ pub(crate) async fn run_locked(
                 }
             }
             job = jobs.join_next(), if !jobs.is_empty() => {
-                if let Some(Ok(Some((input, target, admitted)))) = job {
-                    notifications.track(bridge.clone(), input, target, &admitted);
+                if let Some(Ok(Some(pending))) = job {
+                    notifications.track(bridge.clone(), pending);
                 }
             },
             _ = control.join_next(), if !control.is_empty() => {},
@@ -239,7 +239,7 @@ pub(crate) async fn run_locked(
                                     // online. Consult only after authenticating the callback and
                                     // before any DNS resolution, download or model dispatch.
                                     let origins = match allowed.origins(&state,Kind::Image) {
-                                        Ok(Some((origins,_))) => origins,
+                                        Ok(Some(sources)) => sources.origins,
                                         _ => {
                                             if refusals.len() < 4 {
                                                 let reason = if allowed.binding.is_some() && input.group.is_none() {
@@ -257,12 +257,12 @@ pub(crate) async fn run_locked(
                                 }
                                 CallbackKind::File(file) if jobs.len()<MAX_CALLBACKS => {
                                     if !target.is_current(){continue;}
-                                    let Ok(Some((origins,png_allowed)))=allowed.origins(&state,Kind::File) else {
+                                    let Ok(Some(sources))=allowed.origins(&state,Kind::File) else {
                                         if refusals.len()<4{queue_refusal(&mut refusals,&bridge,input,target,false,"文件来源未获允许，未下载或提交。请在本机 /plugins 的机器人设置中允许文件来源，再重新发送。");}
                                         continue;
                                     };
                                     if let Ok(ticket)=bridge.prepare_media(&input) {
-                                        let job=handle_file(bridge.clone(),input,target,ticket,*file,FileAccess{state:state.clone(),scope:allowed.clone(),origins,png_allowed});
+                                        let job=handle_file(bridge.clone(),input,target,ticket,*file,FileAccess{state:state.clone(),scope:allowed.clone(),origins:sources.origins,png_allowed:sources.png_allowed});
                                         jobs.spawn(async move {let _writer=writer;job.await});
                                     }
                                 }
@@ -345,8 +345,14 @@ struct Callback {
     target: ReplyTarget,
 }
 
+struct MediaSources {
+    origins: Origins,
+    png_allowed: bool,
+    notify_completion: bool,
+}
+
 impl Scope {
-    fn origins(&self, state: &StateDir, kind: Kind) -> io::Result<Option<(Origins, bool)>> {
+    fn origins(&self, state: &StateDir, kind: Kind) -> io::Result<Option<MediaSources>> {
         let s = state.settings()?;
         if s.bot_id != self.bot
             || s.private_user != self.user
@@ -378,7 +384,11 @@ impl Scope {
                 .map_err(|_| io::Error::other("invalid local HTTPS fixture trust"))?,
             _ => return Err(io::Error::other("incomplete local HTTPS fixture trust")),
         };
-        Ok(Some((origins, png)))
+        Ok(Some(MediaSources {
+            origins,
+            png_allowed: png,
+            notify_completion: s.notify_completion,
+        }))
     }
 
     fn parse(&self, wire: &Wire, generation: u64, frame: &Value) -> Option<Callback> {
@@ -512,12 +522,12 @@ async fn handle(
     inbound: Inbound,
     target: ReplyTarget,
     ticket: Prepared,
-) -> Option<(Inbound, ReplyTarget, Reply)> {
+) -> Option<Pending> {
     let reply = bridge
         .handle_prepared_live(&inbound, ticket, || target.is_current())
         .await
         .ok()?;
-    settle(bridge, inbound, target, reply, None).await
+    settle(bridge, inbound, target, reply, None, None).await
 }
 
 async fn handle_png(
@@ -527,7 +537,7 @@ async fn handle_png(
     ticket: Prepared,
     media: IncomingPng,
     origins: Origins,
-) -> Option<(Inbound, ReplyTarget, Reply)> {
+) -> Option<Pending> {
     if !target.is_current() {
         return None;
     }
@@ -566,7 +576,7 @@ async fn handle_png(
         }
         Err(_) => return None,
     };
-    settle(bridge, inbound, target, reply, Some(("png", *digest))).await
+    settle(bridge, inbound, target, reply, Some(("png", *digest)), None).await
 }
 
 struct FileAccess {
@@ -582,7 +592,7 @@ async fn handle_file(
     ticket: Prepared,
     file: MediaRef,
     access: FileAccess,
-) -> Option<(Inbound, ReplyTarget, Reply)> {
+) -> Option<Pending> {
     let origin = file.origin();
     if !target.is_current() {
         return None;
@@ -612,19 +622,23 @@ async fn handle_file(
             (InputMedia::FilePng(bytes), digest)
         }
     };
-    let current = || {
-        target.is_current()
-            && access
-                .scope
-                .origins(&access.state, Kind::File)
-                .is_ok_and(|opt| {
-                    opt.is_some_and(|(o, png)| {
-                        o.includes(&origin) && (!matches!(media, InputMedia::FilePng(_)) || png)
-                    })
-                })
+    let needs_png = matches!(media, InputMedia::FilePng(_));
+    let FileAccess { scope, state, .. } = access;
+    // Only the approved canonical origin survives the download. No URL, query,
+    // key, bytes or downloader is retained by a deferred result observer.
+    let approved = move |require_notify: bool| {
+        scope.origins(&state, Kind::File).is_ok_and(|sources| {
+            sources.is_some_and(|s| {
+                s.origins.includes(&origin)
+                    && (!needs_png || s.png_allowed)
+                    && (!require_notify || s.notify_completion)
+            })
+        })
     };
     let reply = match bridge
-        .handle_file_prepared_live(&inbound, ticket, media, digest, current)
+        .handle_file_prepared_live(&inbound, ticket, media, digest, || {
+            target.is_current() && approved(false)
+        })
         .await
     {
         Ok(r) => r,
@@ -640,14 +654,13 @@ async fn handle_file(
         }
         Err(_) => return None,
     };
-    settle(
-        bridge,
-        inbound,
-        target,
-        reply,
-        Some((media.domain(), *digest)),
-    )
-    .await
+    let original = (media.domain(), *digest);
+    let notice = FileNotice {
+        domain: original.0,
+        digest: original.1,
+        still_approved: Box::new(move || approved(true)),
+    };
+    settle(bridge, inbound, target, reply, Some(original), Some(notice)).await
 }
 
 async fn settle(
@@ -656,7 +669,8 @@ async fn settle(
     target: ReplyTarget,
     mut reply: Reply,
     media_sha: Option<(&'static str, [u8; 32])>,
-) -> Option<(Inbound, ReplyTarget, Reply)> {
+    file_notice: Option<FileNotice>,
+) -> Option<Pending> {
     // A redelivery is a read of the original task, not a second reply target.
     // In particular it must not close an active stream on a different req_id.
     if !target.is_current() || (reply.replay && bridge.has_running_indicator(&reply).ok()?) {
@@ -776,10 +790,18 @@ async fn settle(
     };
     let confirmed = target.stream(&id, &text, true).await.is_ok();
     let _ = bridge.finish_delivery(&reply, confirmed);
-    // Picture observations use their own original-data identity; for long
-    // images the authorized sender can query /status, not a text-only watch.
-    (watch && media_sha.is_none() && confirmed && reply.state == State::Working)
-        .then_some((inbound, target, admitted))
+    // Native file results use the original media identity and a fresh local
+    // grant after an ACKed deadline close. Direct image intake is unchanged.
+    (watch
+        && confirmed
+        && reply.state == State::Working
+        && (media_sha.is_none() || (file_notice.is_some() && Instant::now() >= until)))
+        .then_some(Pending {
+            input: inbound,
+            target,
+            admitted,
+            file: file_notice,
+        })
 }
 
 // WeCom limits the entire cumulative text by bytes, not displayed characters.

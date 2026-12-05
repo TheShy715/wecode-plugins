@@ -314,6 +314,17 @@ impl Bridge {
     fn key(&self, v: &Inbound) -> Result<Key, BridgeError> {
         self.key_for(v, false)
     }
+
+    fn media_key(
+        &self,
+        v: &Inbound,
+        domain: &'static str,
+        digest: &[u8; 32],
+    ) -> Result<Key, BridgeError> {
+        let mut key = self.key_for(v, true)?;
+        png::bind(domain, &mut key, digest);
+        Ok(key)
+    }
     fn key_for(&self, v: &Inbound, media: bool) -> Result<Key, BridgeError> {
         if v.text.len() > MAX_TEXT || (!media && v.text.trim().is_empty()) {
             return Err(BridgeError::Invalid);
@@ -686,8 +697,7 @@ impl Bridge {
         domain: &'static str,
         digest: &[u8; 32],
     ) -> Result<Reply, BridgeError> {
-        let mut k = self.key_for(v, true)?;
-        png::bind(domain, &mut k, digest);
+        let k = self.media_key(v, domain, digest)?;
         let row = self.db.original(&k)?.ok_or(BridgeError::Denied)?;
         self.read(row, true).await
     }
@@ -974,7 +984,25 @@ impl Bridge {
     }
     /// Same durable final intent as passive completion, but only for the scope's current, unstopped original.
     pub fn begin_notification(&self, input: &Inbound, reply: &Reply) -> Result<bool, BridgeError> {
-        let k = self.key(input)?;
+        self.claim_notification(self.key(input)?, reply, false)
+    }
+
+    pub(crate) fn begin_media_notification(
+        &self,
+        input: &Inbound,
+        domain: &'static str,
+        digest: &[u8; 32],
+        reply: &Reply,
+    ) -> Result<bool, BridgeError> {
+        self.claim_notification(self.media_key(input, domain, digest)?, reply, true)
+    }
+
+    fn claim_notification(
+        &self,
+        k: Key,
+        reply: &Reply,
+        require_passive_ack: bool,
+    ) -> Result<bool, BridgeError> {
         if k.event != reply.event || reply.kind != Action::Submit || reply.state != State::Completed
         {
             return Ok(false);
@@ -982,8 +1010,13 @@ impl Bridge {
         let Some(id) = reply.task.as_deref() else {
             return Ok(false);
         };
-        self.db.begin_notification(&k, id)
+        self.db.begin_notification(&k, id, require_passive_ack)
     }
+
+    pub(crate) fn finish_unsent_notification(&self, r: &Reply) -> Result<(), BridgeError> {
+        self.db.set_delivery_status(&r.event, r.phase(), "not_sent")
+    }
+
     pub fn finish_delivery(&self, r: &Reply, confirmed: bool) -> Result<(), BridgeError> {
         self.db.finish_delivery(&r.event, r.phase(), confirmed)
     }
@@ -1003,6 +1036,86 @@ impl Reply {
             "progress"
         } else {
             "final"
+        }
+    }
+}
+
+#[cfg(test)]
+mod notification_keys {
+    use super::*;
+
+    #[test]
+    fn deferred_file_requires_confirmed_progress_for_the_exact_original() {
+        let root = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+        let bridge = Bridge::open(
+            &root.path().join("events.sqlite"),
+            "http://127.0.0.1:8001",
+            Policy {
+                instance: "local".into(),
+                bot: "original-bot".into(),
+                allowed_users: vec!["original-owner".into()],
+                ..Policy::default()
+            },
+        )
+        .unwrap();
+        let (domain, digest) = ("file:text/plain", [4; 32]);
+        // Keep an earlier event's confirmed close in the same database. It
+        // must not satisfy the durable gate for another event with no ACK.
+        for progress in ["confirmed", "missing", "sending", "unknown"] {
+            let input = Inbound {
+                bot: "original-bot".into(),
+                sender: "original-owner".into(),
+                group: None,
+                msgid: format!("file-{progress}"),
+                generation: "1".into(),
+                text: "synthetic caption".into(),
+            };
+            let key = bridge.media_key(&input, domain, &digest).unwrap();
+            assert!(matches!(
+                bridge.db.admit(&key, Action::Submit, 0, false, false),
+                Ok(Admission::New(_))
+            ));
+            let task = format!("task-{progress}");
+            bridge
+                .db
+                .save_task(&key.event, &task, State::Working)
+                .unwrap();
+            let row = bridge.db.get(&key.event).unwrap();
+            let working = Bridge::reply(&row, &row, false, State::Working, "working".into());
+            if progress != "missing" {
+                assert!(bridge.begin_delivery(&working).unwrap());
+            }
+            if matches!(progress, "unknown" | "confirmed") {
+                bridge
+                    .finish_delivery(&working, progress == "confirmed")
+                    .unwrap();
+            }
+            bridge
+                .db
+                .save_task(&key.event, &task, State::Completed)
+                .unwrap();
+            let row = bridge.db.get(&key.event).unwrap();
+            let reply = Bridge::reply(&row, &row, false, State::Completed, "result".into());
+            let claim = |input: &Inbound, domain: &'static str, digest: &[u8; 32]| {
+                bridge
+                    .begin_media_notification(input, domain, digest, &reply)
+                    .unwrap()
+            };
+            if progress != "confirmed" {
+                assert!(!claim(&input, domain, &digest), "progress: {progress}");
+                continue;
+            }
+
+            assert!(!bridge.begin_notification(&input, &reply).unwrap());
+            assert!(!claim(&input, "file:image/png", &digest));
+            assert!(!claim(&input, domain, &[8; 32]));
+            let reconnected = Inbound {
+                generation: "2".into(),
+                ..input.clone()
+            };
+            assert!(!claim(&reconnected, domain, &digest));
+            assert!(claim(&input, domain, &digest));
+            assert!(!claim(&input, domain, &digest));
         }
     }
 }

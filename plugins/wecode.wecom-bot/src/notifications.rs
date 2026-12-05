@@ -16,6 +16,19 @@ const MAX_AGE: Duration = Duration::from_secs(12 * 60 * 60);
 const FIRST_POLL: Duration = Duration::from_secs(2);
 const SLOW_POLL: Duration = Duration::from_secs(60);
 
+pub(crate) struct FileNotice {
+    pub domain: &'static str,
+    pub digest: [u8; 32],
+    pub still_approved: Box<dyn Fn() -> bool + Send + Sync>,
+}
+
+pub(crate) struct Pending {
+    pub input: Inbound,
+    pub target: ReplyTarget,
+    pub admitted: Reply,
+    pub file: Option<FileNotice>,
+}
+
 /// Owned by the running connection supervisor. Dropping it aborts all observers;
 /// the durable original task is not canceled and an uncertain send is not retried.
 pub struct Notifications {
@@ -44,13 +57,13 @@ impl Notifications {
 
     /// `admitted` is the original foreground admission receipt, *not* a later
     /// read-only /status or cold observation. There is no caller-selected address.
-    pub fn track(
-        &mut self,
-        bridge: Arc<Bridge>,
-        input: Inbound,
-        target: ReplyTarget,
-        admitted: &Reply,
-    ) -> bool {
+    pub(crate) fn track(&mut self, bridge: Arc<Bridge>, pending: Pending) -> bool {
+        let Pending {
+            input,
+            target,
+            admitted,
+            file,
+        } = pending;
         self.reap();
         let Some(task) = admitted.task.as_deref() else {
             return false;
@@ -67,6 +80,9 @@ impl Notifications {
             || input.sender != scope.sender()
             || input.generation.parse().ok() != Some(scope.generation())
             || input.group.as_deref() != scope.is_group().then_some(scope.chat())
+            || file
+                .as_ref()
+                .is_some_and(|file| scope.is_group() || !(file.still_approved)())
         {
             return false;
         }
@@ -74,7 +90,7 @@ impl Notifications {
         let task = task.to_owned();
         let key = event.clone();
         let job = self.workers.spawn(async move {
-            watch(bridge, input, target, event, task).await;
+            watch(bridge, input, target, event, task, file).await;
         });
         self.active.insert(job.id(), key);
         true
@@ -87,18 +103,30 @@ async fn watch(
     target: ReplyTarget,
     event: String,
     task: String,
+    file: Option<FileNotice>,
 ) {
+    let allowed = || file.as_ref().is_none_or(|file| (file.still_approved)());
     let deadline = Instant::now() + MAX_AGE;
     let mut delay = FIRST_POLL;
     loop {
         sleep_until((Instant::now() + delay).min(deadline)).await;
-        if !target.is_current() || Instant::now() >= deadline {
+        if !target.is_current() || Instant::now() >= deadline || !allowed() {
             return;
         }
 
         // Only read the task bound to this callback. This is never a SendMessage
         // or a new model request. Re-observation errors do not start new tasks.
-        let Ok(Ok(result)) = timeout_at(deadline, bridge.observe(&input)).await else {
+        let observation = async {
+            match &file {
+                Some(file) => {
+                    bridge
+                        .observe_media(&input, file.domain, &file.digest)
+                        .await
+                }
+                None => bridge.observe(&input).await,
+            }
+        };
+        let Ok(Ok(result)) = timeout_at(deadline, observation).await else {
             return;
         };
         if result.event != event || result.task.as_deref() != Some(task.as_str()) {
@@ -118,10 +146,22 @@ async fn watch(
         // Atomically claim the *same* final-delivery key used by passive replies;
         // original task, latest conversation, known completion and no Stop must
         // all still hold. From the claim onward a lost ACK is not a retry token.
-        if !target.is_current()
-            || Instant::now() >= deadline
-            || !matches!(bridge.begin_notification(&input, &result), Ok(true))
-        {
+        if !target.is_current() || Instant::now() >= deadline || !allowed() {
+            return;
+        }
+        let claim = match &file {
+            Some(file) => {
+                bridge.begin_media_notification(&input, file.domain, &file.digest, &result)
+            }
+            None => bridge.begin_notification(&input, &result),
+        };
+        if !matches!(claim, Ok(true)) {
+            return;
+        }
+        // Distinguish a locally withdrawn grant before any socket attempt from
+        // a send with no ACK. Both retain the one durable final claim.
+        if !allowed() {
+            let _ = bridge.finish_unsent_notification(&result);
             return;
         }
         let confirmed = if target.is_current() && Instant::now() < deadline {

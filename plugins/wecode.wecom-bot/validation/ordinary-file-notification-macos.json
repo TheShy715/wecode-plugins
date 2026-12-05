@@ -1,0 +1,324 @@
+{
+  "task": "W-255 / native owner file completion after the passive reply window",
+  "dateUtc": "2026-12-05",
+  "platform": "M3 Pro / macOS 26.7.3 (25G342) arm64",
+  "host": {
+    "source": "0a1a62915ed071044a75997ea02952162b892621",
+    "installed": "dev-b73b82d10dcb4c47",
+    "appSHA256": "b20dccb14e20098fff159e13161c7d81b21f101efc57c9c93612479b66b581ca",
+    "build": "cargo dev-install",
+    "hostCodeChangedByThisSlice": false,
+    "mainComparedAfterRun": "43eddf36e539c44f8f48e50e27a0d5090f982fc4",
+    "sourceComparison": "git diff --quiet over crates/, Cargo.toml and Cargo.lock is identical; the installed App was not rebuilt from this newer ref. The probe uses the actual native TUI, not its newer Web assets."
+  },
+  "method": [
+    "Original, previously installed host with one private profile and one natively bound tool session per case; normal managed plug-in selection and original TUI /plugins for the file source.",
+    "Only deterministic HTTPS/AES, WebSocket and model fixtures. The model really reads the full authorized UTF-8 tool page (including CRLF, tab, emoji and decomposed Unicode) or actual 2x1 PNG pixels. It holds its final result until the real approximately 120-second local passive window closes.",
+    "The patched probe waits for the original passive close's confirmed SQLite receipt before releasing the model. When withdrawing permission, use the real private settings UI. Stop is a real original callback; the lost-ACK control records a real frame at the synthetic recipient but withholds ACK until the actual socket generation retires.",
+    "The proactive positive is seen before any manual /status or redelivery. The test then supplies same-byte and changed-byte callbacks with the original message ID. These perform two separate explicit downloads to check identity, not watcher redownloads. There are zero additional model requests, stream replies or notices in the measured readback window."
+  ],
+  "baseline": {
+    "authorSource": "38fe93cd09ba66cecfd86a66096f9271df4b17d5",
+    "fixtureBinarySHA256": "c82c9e5a71995cc1b9006f0ab0fd3a89ca070446602289c84df863a99b2455cd",
+    "nominalVersion": "0.1.12",
+    "historicalProbeSHA256": "db6fba3be9e5f99d4770d1d8ad94f26e453ff822f0e5d4e80cdcfa9cc632ed6d",
+    "replay": "Use --case baseline with the old author on the same installed host; the historical baseline used the earlier, same-input read/window/no-notice probe.",
+    "exit": 0,
+    "rawSHA256": "7b82ad4f2726b35a34ae29a3f29e07e667598a6d80da4fbc26037e73842d1368",
+    "raw": {
+      "host_app_sha256": "b20dccb14e20098fff159e13161c7d81b21f101efc57c9c93612479b66b581ca",
+      "installed_fixture_package": "bcc98906ce9ed7daa796e974a02f7331f23e3eb62fe3c397d7fb267c77afa579",
+      "over_window_s": 120.042,
+      "ordinary_thread": true,
+      "first_reply": "WeCode 正在处理…",
+      "terminal_callback_count": 1,
+      "actual_notifications": 0,
+      "manual_readback_equals_final": true,
+      "model_fixed_requests": 2,
+      "original_file_reads": 1,
+      "permitted_media_fetches": 1,
+      "provisional_on_wire": false,
+      "original_sha256": "792f1feae3d5ea816df3aa0368403c9efde0c364f7bf06a4cc59d0399075fa66",
+      "real_wecom": false,
+      "real_model": false
+    }
+  },
+  "regression": {
+    "testOnlyCommit": "20ecc75a8821a25842df4070be3a7077e6529c4c",
+    "staleStop": "Original integration fixture incorrectly demanded Canceled on a retired generation. Current production rejects before cancellation; /status does not claim the stop; only the exact current re-delivery cancels the same original task once. Existing failure and corrected assertions are kept separate from the production fix.",
+    "parallelRecoveryFixture": "One concurrent run's existing authorized_stop_is_claimed_once_after_lost_resume_reply_becomes_readable hit its 1-second fixture socket read (WouldBlock while six native profiles were running). No product exception or skipped case; identical executable passed serially.",
+    "serialCompiledTests": {
+      "lib": 49,
+      "bridge": 14,
+      "media": 1,
+      "management": 4
+    },
+    "clippy": "cargo clippy --locked --offline --features fixture --all-targets -- -D warnings (exit 0)",
+    "release": "cargo build --locked --offline --release --features fixture --bin wecode-wecom-bot (exit 0)",
+    "finalCandidateSerialFullSuite": {
+      "command": "cargo test --locked --offline --features fixture -- --test-threads=1",
+      "actualPassed": 68,
+      "failed": 0,
+      "exit": 0
+    },
+    "finalCandidateFormatClippyReleaseExitCodes": {
+      "fmt": 0,
+      "strictClippy": 0,
+      "fixtureRelease": 0
+    }
+  },
+  "rerun": [
+    "cargo build --locked --release --features fixture --bin wecode-wecom-bot",
+    "python3 -B tests/ordinary_file_notification.py --launcher /path/to/installed/wecode --fixture-bin target/release/wecode-wecom-bot --case confirmed --result /path/to/isolated/confirmed.json",
+    "Repeat for revoked, stopped, new-generation, lost-ack and png; each case waits for the real local window. The comparable baseline requires the old author fixture and --case baseline."
+  ],
+  "bounds": [
+    "Only previously allowed UTF-8 and separately allowed static PNG sent as files in the bound owner's private session. The PNG control checks the canonical original and ff00000000ff RGB pixels. Direct image, group, restricted channels and other binaries are not enabled or changed.",
+    "No official WeCom tenant, paid model, public package publication or replacement of previously sealed files. 'Confirmed' is only an application ACK from the controlled peer, never a read receipt. Neither the measured wait nor this result claims a commercial quota or transit deadline.",
+    "Real intermediate processing feedback and final answer are not a model-token stream. Output before the final audience-checked host result is provisional and may be replaced by the final display hook; no new stream of raw model, tools, or private local content is sent.",
+    "The delayed path is incoming file input followed by a plain-text Markdown completion notice. It does not upload or deliver a file; a separate /file refusal bubble being ACKed would not prove an upload.",
+    "Authorization is rechecked before submission to the original live transport. A later revocation or Stop cannot retract a notification already claimed/queued or prove that an unknown delivery did not occur.",
+    "The same-message single writer proves the first explicit redelivery released its writer before the second download began. /status is a separate control worker, so its readback is not a join of the second callback. The same-event wrong-digest claim refusal is separately exercised by the deterministic key controls; the installed readback counts are not a claim that the final duplicate worker was observed to exit."
+  ],
+  "firstAuthorCandidate": {
+    "note": "Independent installed candidate before making the already-observed progress ACK a SQL prerequisite. All six actual journeys below are for this binary, not the final candidate.",
+    "author": {
+      "base": "967841db187586a9ea959adbbeaf3161604aeff9",
+      "changedFilesSHA256": {
+        "src/bridge.rs": "db4605fd57a058db48ce074b00f6d0ca42d3e31c3399f6cc74cc54cd420bd725",
+        "src/ledger.rs": "9e89828cf64c4b4e14d06b5f7bb162555a5b0008434226149887369f29b37f43",
+        "src/notifications.rs": "c3adb1a8b5a3b61996d67462dd26f8e40d8e510aaa9adb86d5e7ddccf8ca0fad",
+        "src/runner.rs": "37ce67f34fe6cf9a5713f6efb115a0a030118cee5b7e8a2c93e48e702672294c"
+      },
+      "nominalVersion": "0.1.12",
+      "fixtureBinarySHA256": "211c930a56850cfcac0b36c7357f612461c7b582a139f301ad9216c669237f52",
+      "managedFixturePackageSHA256": "a979b518ba67fe94ea50d685ade297d377e44807de7b586b09fb1144a73b29b7",
+      "officialRelease": false
+    },
+    "caseCount": 6,
+    "probeSHA256": "83991ca5e8ff019506f746c3f1294cf00f4154915bd65aa84f6949d579ceeff5",
+    "cases": {
+      "confirmed": {
+        "exit": 0,
+        "rawSHA256": "e1b56a2cb87e3efdc2a8beb3eac90b3e3b67a5d9b145eb655f759f2d85183bd1",
+        "raw": {
+          "host_app_sha256": "b20dccb14e20098fff159e13161c7d81b21f101efc57c9c93612479b66b581ca",
+          "installed_fixture_package": "a979b518ba67fe94ea50d685ade297d377e44807de7b586b09fb1144a73b29b7",
+          "case": "confirmed",
+          "over_window_s": 120.025,
+          "ordinary_thread": true,
+          "first_reply": "WeCode 正在处理…",
+          "terminal_callback_count": 1,
+          "actual_notifications": 1,
+          "observed_original_recipient": true,
+          "final_delivery_receipt": "confirmed",
+          "manual_readback_equals_final": true,
+          "original_stop_receipt": false,
+          "socket_generations": 1,
+          "model_fixed_requests": 2,
+          "original_file_reads": 1,
+          "automatic_extra_media_fetches": 0,
+          "explicit_redelivery_fetches": 2,
+          "provisional_on_wire": false,
+          "original_sha256": "792f1feae3d5ea816df3aa0368403c9efde0c364f7bf06a4cc59d0399075fa66",
+          "real_wecom": false,
+          "real_model": false
+        }
+      },
+      "revoked": {
+        "exit": 0,
+        "rawSHA256": "827917bea013ea4e2bcd23deb4c9bea10e72bad99be0291294638caec9363704",
+        "raw": {
+          "host_app_sha256": "b20dccb14e20098fff159e13161c7d81b21f101efc57c9c93612479b66b581ca",
+          "installed_fixture_package": "a979b518ba67fe94ea50d685ade297d377e44807de7b586b09fb1144a73b29b7",
+          "case": "revoked",
+          "over_window_s": 120.035,
+          "ordinary_thread": true,
+          "first_reply": "WeCode 正在处理…",
+          "terminal_callback_count": 1,
+          "actual_notifications": 0,
+          "observed_original_recipient": false,
+          "final_delivery_receipt": null,
+          "manual_readback_equals_final": true,
+          "original_stop_receipt": false,
+          "socket_generations": 1,
+          "model_fixed_requests": 2,
+          "original_file_reads": 1,
+          "automatic_extra_media_fetches": 0,
+          "explicit_redelivery_fetches": 0,
+          "provisional_on_wire": false,
+          "original_sha256": "792f1feae3d5ea816df3aa0368403c9efde0c364f7bf06a4cc59d0399075fa66",
+          "real_wecom": false,
+          "real_model": false
+        }
+      },
+      "stopped": {
+        "exit": 0,
+        "rawSHA256": "815a911390972378843249ea14e6d7f525f19c7c77560e76e0bd09ff8a00aa9a",
+        "raw": {
+          "host_app_sha256": "b20dccb14e20098fff159e13161c7d81b21f101efc57c9c93612479b66b581ca",
+          "installed_fixture_package": "a979b518ba67fe94ea50d685ade297d377e44807de7b586b09fb1144a73b29b7",
+          "case": "stopped",
+          "over_window_s": 120.037,
+          "ordinary_thread": true,
+          "first_reply": "WeCode 正在处理…",
+          "terminal_callback_count": 1,
+          "actual_notifications": 0,
+          "observed_original_recipient": false,
+          "final_delivery_receipt": null,
+          "manual_readback_equals_final": false,
+          "original_stop_receipt": true,
+          "socket_generations": 1,
+          "model_fixed_requests": 2,
+          "original_file_reads": 1,
+          "automatic_extra_media_fetches": 0,
+          "explicit_redelivery_fetches": 0,
+          "provisional_on_wire": false,
+          "original_sha256": "792f1feae3d5ea816df3aa0368403c9efde0c364f7bf06a4cc59d0399075fa66",
+          "real_wecom": false,
+          "real_model": false
+        }
+      },
+      "new-generation": {
+        "exit": 0,
+        "rawSHA256": "b6c1d6eade18e48787d70486d34b71faa97c15d0f698c9a44220c7bb8e0a745e",
+        "raw": {
+          "host_app_sha256": "b20dccb14e20098fff159e13161c7d81b21f101efc57c9c93612479b66b581ca",
+          "installed_fixture_package": "a979b518ba67fe94ea50d685ade297d377e44807de7b586b09fb1144a73b29b7",
+          "case": "new-generation",
+          "over_window_s": 120.042,
+          "ordinary_thread": true,
+          "first_reply": "WeCode 正在处理…",
+          "terminal_callback_count": 1,
+          "actual_notifications": 0,
+          "observed_original_recipient": false,
+          "final_delivery_receipt": null,
+          "manual_readback_equals_final": true,
+          "original_stop_receipt": false,
+          "socket_generations": 2,
+          "model_fixed_requests": 2,
+          "original_file_reads": 1,
+          "automatic_extra_media_fetches": 0,
+          "explicit_redelivery_fetches": 0,
+          "provisional_on_wire": false,
+          "original_sha256": "792f1feae3d5ea816df3aa0368403c9efde0c364f7bf06a4cc59d0399075fa66",
+          "real_wecom": false,
+          "real_model": false
+        }
+      },
+      "lost-ack": {
+        "exit": 0,
+        "rawSHA256": "9d22d32d5a7ff0b757473e100ff8c3cdb18e97ab7ff88c6d4f4c6cfc07bfefca",
+        "raw": {
+          "host_app_sha256": "b20dccb14e20098fff159e13161c7d81b21f101efc57c9c93612479b66b581ca",
+          "installed_fixture_package": "a979b518ba67fe94ea50d685ade297d377e44807de7b586b09fb1144a73b29b7",
+          "case": "lost-ack",
+          "over_window_s": 120.044,
+          "ordinary_thread": true,
+          "first_reply": "WeCode 正在处理…",
+          "terminal_callback_count": 1,
+          "actual_notifications": 1,
+          "observed_original_recipient": true,
+          "final_delivery_receipt": "unknown",
+          "manual_readback_equals_final": true,
+          "original_stop_receipt": false,
+          "socket_generations": 2,
+          "model_fixed_requests": 2,
+          "original_file_reads": 1,
+          "automatic_extra_media_fetches": 0,
+          "explicit_redelivery_fetches": 2,
+          "provisional_on_wire": false,
+          "original_sha256": "792f1feae3d5ea816df3aa0368403c9efde0c364f7bf06a4cc59d0399075fa66",
+          "real_wecom": false,
+          "real_model": false
+        }
+      },
+      "png": {
+        "exit": 0,
+        "rawSHA256": "29261124325644b2c0d03cbeeb004703fc648cc8ea168c75d45dbbda1d992bf2",
+        "raw": {
+          "host_app_sha256": "b20dccb14e20098fff159e13161c7d81b21f101efc57c9c93612479b66b581ca",
+          "installed_fixture_package": "a979b518ba67fe94ea50d685ade297d377e44807de7b586b09fb1144a73b29b7",
+          "case": "png",
+          "over_window_s": 120.417,
+          "ordinary_thread": true,
+          "first_reply": "WeCode 正在处理…",
+          "terminal_callback_count": 1,
+          "actual_notifications": 1,
+          "observed_original_recipient": true,
+          "final_delivery_receipt": "confirmed",
+          "manual_readback_equals_final": true,
+          "original_stop_receipt": false,
+          "socket_generations": 1,
+          "model_fixed_requests": 1,
+          "original_file_reads": 1,
+          "automatic_extra_media_fetches": 0,
+          "explicit_redelivery_fetches": 0,
+          "provisional_on_wire": false,
+          "original_sha256": "6c54d5b23a761aa92da26a45323650a806dee032e1670974e7d48bb0d3c2832a",
+          "real_wecom": false,
+          "real_model": false
+        }
+      }
+    }
+  },
+  "finalAuthorCandidate": {
+    "sourceBase": "967841db187586a9ea959adbbeaf3161604aeff9",
+    "changedFilesSHA256": {
+      "src/bridge.rs": "ed1573926dc5227d2193ebbd4a0ff3c4654dacb268afb1a4a80ba69aa7191971",
+      "src/ledger.rs": "436a2468cbef8c8732e16f33775a93eb7247749980a4e94dfd7c31487ea88b14",
+      "src/notifications.rs": "c3adb1a8b5a3b61996d67462dd26f8e40d8e510aaa9adb86d5e7ddccf8ca0fad",
+      "src/runner.rs": "37ce67f34fe6cf9a5713f6efb115a0a030118cee5b7e8a2c93e48e702672294c"
+    },
+    "nominalVersion": "0.1.12",
+    "officialRelease": false,
+    "fixtureBinarySHA256": "181d7d2d5f27e0c6f012842a2c10313cc000fce44d8ddedfa742787b472646df",
+    "managedFixturePackageSHA256": "13e11ffd460531486ad04a6fd61845424ca8abe8b17cf3bbacaa1249d0f4f25d",
+    "probeSHA256": "83991ca5e8ff019506f746c3f1294cf00f4154915bd65aa84f6949d579ceeff5",
+    "durablePassiveGate": {
+      "reason": "An in-process transport ACK did not guarantee that its SQLite update committed. Earlier candidate could claim final after a progress write failure recovered, even with no durable ACK; all six earlier functional cases had an actual durable ACK by design.",
+      "contract": "Only deferred file completion requires this same original event's progress=confirmed in the existing final claim INSERT. Text keeps its earlier rules. A different event's ACK, missing/being sent or unknown progress cannot claim a final. Exact confirmed original authorizes one claim; wrong digest, media domain or generation still cannot claim.",
+      "compiledNegative": {
+        "command": "cargo test --locked --offline --features fixture --lib deferred_file_requires_confirmed_progress_for_the_exact_original",
+        "target": "Earlier production with the new test only",
+        "exit": 101,
+        "assertion": "progress: missing"
+      },
+      "compiledPositive": {
+        "test": "deferred_file_requires_confirmed_progress_for_the_exact_original",
+        "exit": 0,
+        "missingSendingUnknownRejected": true,
+        "olderEventConfirmedDoesNotGrantCurrent": true,
+        "confirmedClaims": 1,
+        "rejectsWrongMediaAndGeneration": true
+      },
+      "newInstalledJourney": {
+        "exit": 0,
+        "rawSHA256": "7252eb51c6080f82ba906e6fb5b76a12a12215d40c63e44562fb57e976b364ac",
+        "raw": {
+          "host_app_sha256": "b20dccb14e20098fff159e13161c7d81b21f101efc57c9c93612479b66b581ca",
+          "installed_fixture_package": "13e11ffd460531486ad04a6fd61845424ca8abe8b17cf3bbacaa1249d0f4f25d",
+          "case": "confirmed",
+          "over_window_s": 120.057,
+          "ordinary_thread": true,
+          "first_reply": "WeCode 正在处理…",
+          "terminal_callback_count": 1,
+          "actual_notifications": 1,
+          "observed_original_recipient": true,
+          "final_delivery_receipt": "confirmed",
+          "manual_readback_equals_final": true,
+          "original_stop_receipt": false,
+          "socket_generations": 1,
+          "model_fixed_requests": 2,
+          "original_file_reads": 1,
+          "automatic_extra_media_fetches": 0,
+          "explicit_redelivery_fetches": 2,
+          "provisional_on_wire": false,
+          "original_sha256": "792f1feae3d5ea816df3aa0368403c9efde0c364f7bf06a4cc59d0399075fa66",
+          "real_wecom": false,
+          "real_model": false
+        }
+      }
+    }
+  }
+}

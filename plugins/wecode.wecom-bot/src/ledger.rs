@@ -514,11 +514,16 @@ impl Ledger {
     pub fn begin_delivery(&self, event: &str, phase: &str) -> Result<bool> {
         Ok(self.conn()?.execute("INSERT INTO bot_delivery(event,phase,status) SELECT event,?2,'sending' FROM bot_inbox WHERE event=?1 AND NOT(action='submit' AND stop!=0 AND state='completed') ON CONFLICT(event,phase) DO NOTHING",params![event,phase])?==1)
     }
-    pub fn begin_notification(&self, k: &Key, id: &str) -> Result<bool> {
+    pub fn begin_notification(&self, k: &Key, id: &str, require_passive_ack: bool) -> Result<bool> {
+        // Newly supported file notifications require the original passive close
+        // to have been durably acknowledged, not just attempted on the wire.
         Ok(self.conn()?.execute("INSERT INTO bot_delivery(event,phase,status)
             SELECT e.event,'final','sending' FROM bot_inbox e JOIN bot_scopes s ON e.scope=s.scope AND e.context=s.context AND s.newest=e.event
-            WHERE e.event=?1 AND e.scope=?2 AND e.digest=?3 AND e.task=?4 AND e.action='submit' AND e.state='completed' AND e.stop=0
-            ON CONFLICT(event,phase) DO NOTHING",params![k.event,k.scope,k.digest,id])?==1)
+            WHERE e.event=?1 AND e.scope=?2 AND e.digest=?3 AND e.task=?4 AND e.origin_generation=?5
+                AND e.action='submit' AND e.state='completed' AND e.stop=0
+                AND (NOT ?6 OR EXISTS(SELECT 1 FROM bot_delivery d
+                    WHERE d.event=e.event AND d.phase='progress' AND d.status='confirmed'))
+            ON CONFLICT(event,phase) DO NOTHING",params![k.event,k.scope,k.digest,id,k.generation,require_passive_ack])?==1)
     }
     pub fn finish_delivery(&self, event: &str, phase: &str, confirmed: bool) -> Result<()> {
         self.set_delivery_status(
