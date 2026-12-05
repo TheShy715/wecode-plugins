@@ -1,0 +1,113 @@
+{
+  "scope": "W-258: do not revoke a requested start because the supervisor cannot obtain the per-Bot runner lease.",
+  "platform": "Apple Silicon macOS",
+  "method": "Independent executable with fixture peers, real managed background initialize/ready stream and normal author start/status/stop commands. The test only changes a disposable private directory. No real credentials, model, Bot, message delivery or production release.",
+  "condition": "With no incumbent or acquired worker, normal Start commits desired. A regular runner.lock with non-private permissions is rejected before election. Two absent-to-restored derived markers are observed after Ready; this establishes real reconciliations, not a sleep guess. The test never alters the saved desired to trigger a cycle.",
+  "previous": {
+    "sourceCommit": "38fe93cd09ba66cecfd86a66096f9271df4b17d5",
+    "sameLifecycleBlobInLatestBase": "b1b9162cb8c146435e5b37719864bd8e513041db",
+    "fixtureExecutableSha256": "c82c9e5a71995cc1b9006f0ab0fd3a89ca070446602289c84df863a99b2455cd",
+    "exitCode": 1,
+    "observedReconciliationAtFailure": 2,
+    "desiredStillPresent": false,
+    "aggregateLeaseStillPresent": false,
+    "tcpConnections": 0,
+    "stderrSha256": "71137387f8f6b99da5d818aaa89c8f5639e761364054113212a62cd3cf522c5a",
+    "earlierProbeOnlyFailure": {
+      "reason": "The first harness attempted to remove the aggregate marker before the normal background handshake required it. That was not a product observation.",
+      "stderrSha256": "74de544676486c429a440e6c8fd1f25ddf341a0b8f73c5f3b906b81902487453"
+    }
+  },
+  "candidate": {
+    "baseCommit": "d3caeffea039e17c35852e472603430624fce4cf",
+    "lifecycleGitBlob": "2ee8d360432ca5bb9445f9b1adfebd4b3f1f7edf",
+    "probeSha256": "14fdf0a472f8fecb09b9868ba8cff30de14c001492e28710df2b3dfdb13dd2f2",
+    "releaseFixtureSha256": "598282229f391606c872ce307458091c95285cd914c461dd6fd4469d16d2d360",
+    "independentRuns": [
+      {
+        "exitCode": 0,
+        "startedUtc": "2026-12-05T09:52:49Z",
+        "finishedUtc": "2026-12-05T09:52:50Z",
+        "stdoutSha256": "f9a26fb330813b0aa7afbdb3e773b4dfd3622d81c5c95db996427274863c9516",
+        "observed": {
+          "authorSha256": "598282229f391606c872ce307458091c95285cd914c461dd6fd4469d16d2d360",
+          "packageVersion": "0.1.12",
+          "desiredBeforeAndAfterSha256": "874188bed550e8b7ccfde17c23fcae26e92eaacd71d49929b9dec4be18d1fab8",
+          "observedReconciliationsWithInvalidPrivateLock": 2,
+          "connectionsBeforeLockRestored": 0,
+          "connectionsAfterLockRestored": 1,
+          "subscriptionsAfterLockRestored": 1,
+          "sameDesiredBytesUntilExplicitStop": true,
+          "settingsUnchanged": true,
+          "explicitStopClearedDesiredAndAggregateLease": true,
+          "hostTaskSends": 0
+        }
+      },
+      {
+        "exitCode": 0,
+        "startedUtc": "2026-12-05T09:52:50Z",
+        "finishedUtc": "2026-12-05T09:52:51Z",
+        "stdoutSha256": "9a905dbd2c7af5aa41776dcbccd2421e8758d7f79fd5d8c2a44e3dde7f2b1867",
+        "observed": {
+          "authorSha256": "598282229f391606c872ce307458091c95285cd914c461dd6fd4469d16d2d360",
+          "packageVersion": "0.1.12",
+          "desiredBeforeAndAfterSha256": "6b49ce50562e66e66ad4e0d39b64380a156cc6604cc0b7fe063eb46cdd3dd5e6",
+          "observedReconciliationsWithInvalidPrivateLock": 2,
+          "connectionsBeforeLockRestored": 0,
+          "connectionsAfterLockRestored": 1,
+          "subscriptionsAfterLockRestored": 1,
+          "sameDesiredBytesUntilExplicitStop": true,
+          "settingsUnchanged": true,
+          "explicitStopClearedDesiredAndAggregateLease": true,
+          "hostTaskSends": 0
+        }
+      },
+      {
+        "exitCode": 0,
+        "startedUtc": "2026-12-05T09:52:51Z",
+        "finishedUtc": "2026-12-05T09:52:52Z",
+        "stdoutSha256": "f22028bede4c5cbb29127b994e6a93269d75495de45e6c0bbcdb273ed662a968",
+        "observed": {
+          "authorSha256": "598282229f391606c872ce307458091c95285cd914c461dd6fd4469d16d2d360",
+          "packageVersion": "0.1.12",
+          "desiredBeforeAndAfterSha256": "33c0ae91e3214ea0ad6ed23eecbfef5d865aef819ab8f41219b41f163474d30d",
+          "observedReconciliationsWithInvalidPrivateLock": 2,
+          "connectionsBeforeLockRestored": 0,
+          "connectionsAfterLockRestored": 1,
+          "subscriptionsAfterLockRestored": 1,
+          "sameDesiredBytesUntilExplicitStop": true,
+          "settingsUnchanged": true,
+          "explicitStopClearedDesiredAndAggregateLease": true,
+          "hostTaskSends": 0
+        }
+      }
+    ]
+  },
+  "checks": {
+    "releaseFixtureBuild": {
+      "exitCode": 0,
+      "logSha256": "3b1bd9b57faa77d40d7c1ce0ad81b4aa4d811aa8691cbe84a3d3e146248ad254"
+    },
+    "rustfmt": {
+      "exitCode": 0,
+      "logSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "lib48": {
+      "exitCode": 0,
+      "logSha256": "3761d1f0abee0f2eae7d36469932f1997a9ed4c7b2f55ae998ff48a2216f18a7"
+    },
+    "strictAllTargetClippy": {
+      "exitCode": 0,
+      "logSha256": "0fa00403182f622b8aa073c6b8e4105b8fd9e90a5697e2d06031583907a7017c"
+    }
+  },
+  "reproduce": [
+    "cargo build --offline --locked --release --features fixture --bin wecode-wecom-bot",
+    "python3 -B tests/runner_lock_recovery.py <that fixture executable>"
+  ],
+  "boundaries": [
+    "No connection, authorization or worker cleanup was attempted without arrival of the lease. Restoring the private file makes the same saved revision eligible again; no new Start or less restrictive credentials are used.",
+    "Lock I/O, a busy lock and a truly elected worker's terminal outcome are distinct. The new case supplements rather than replaces the real WouldBlock/old-ledger handoff in legacy-migration-linux.json; that matrix was not rerun.",
+    "The test runs the actual independent supervised author, not an installed App reboot, not an enterprise account, and not a model-quality assessment. Existing multi-Bot App and real-tenant scopes are separate."
+  ]
+}

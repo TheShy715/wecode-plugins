@@ -83,13 +83,9 @@ pub(crate) fn serve(
                         }
                         let Some(revision)=wanted else {continue};
                         if terminal.contains_key(&bot.key) {continue;}
-                        // Another supervisor may already own this exact start revision.
-                        // Only an elected worker may retire it; retry a busy lease next tick.
-                        let lease = match bot.state.acquire_runner() {
-                            Ok(lease) => lease,
-                            Err(error) if error.kind() == io::ErrorKind::WouldBlock => continue,
-                            Err(_) => {terminal.insert(bot.key,revision); continue;}
-                        };
+                        // Failure to obtain a lease is not a worker result.
+                        // Keep the requested start until an elected worker can run.
+                        let Ok(lease) = bot.state.acquire_runner() else { continue; };
                         let (stop,mut stopped)=watch::channel(false);
                         let (delivery,inbox)=mpsc::channel(1);
                         let (current,destination)=watch::channel(None);
