@@ -51,5 +51,59 @@
     "Real enterprise account, delivery limits and model capability",
     "General binary, office files, outbound arbitrary files and per-token response streaming",
     "No requirement to disclose previous local-only inputs to an external sender; scoped file access is not whole-ledger access."
-  ]
+  ],
+  "finalIntegrationCheck": {
+    "startedUtc": "2026-12-05T01:01:46Z",
+    "completedUtc": "2026-12-05T01:02:31Z",
+    "runs": 1,
+    "result": "passed",
+    "sourceInputs": {
+      "wecode": {
+        "sourceCommit": "a4d767723d3887ed56534de20eb71d024d4046ab",
+        "workingProductInputsSha256": "37606219d0d482e8399973d13768566808504cbb6f66a95d8569386e53d7e2bc"
+      },
+      "wecode-plugins": {
+        "sourceCommit": "905c3c08121dc0a6eb8f721ab1692c74d82529a0",
+        "workingProductInputsSha256": "3547e3a6a377374da8df4620e29add982b1d636ad46968a4e002738bff441448"
+      }
+    },
+    "hostCandidate": "dev-6d717749ca1d44cb",
+    "hostExecutablesSha256": {
+      "wecode": "f33efd0ae480cfa36b89995a21178d9d1cfecd37b10965e5c8ca246ecd1a8645",
+      "wecode-app": "8f047702444631120b08b786b6ee9d180e0c609cbc27f8cee7f8c8a3ce78a212",
+      "wecode-tui": "8066c3481e247f50e2fe1061ff8041e442929f7b7c6cd8b52864528b958eb647"
+    },
+    "fixtureExecutableSha256": "affdb11b5da4d232eb7e87cadb09319c63f973459671a6907d0c14332cef8e63",
+    "actual": {
+      "host_app_sha256": "8f047702444631120b08b786b6ee9d180e0c609cbc27f8cee7f8c8a3ce78a212",
+      "installed_fixture_package": "0d9fe1672d63add14d9806aa5e0cb20992db984a74d0be1245cd08461caa57c3",
+      "original_bytes": 47,
+      "original_sha256": "0bef4b37da129ff7ecc15d77fcfb415048238b113e326823216b7110f4166f3d",
+      "external_original_exact": true,
+      "native_tui_original_exact": true,
+      "external_after_private_turn_exact": true,
+      "private_input_disclosed": false,
+      "unchanged_duplicate_dispatches": 0,
+      "old_image_grant_file_fetches": 0,
+      "wrong_sender_fetches": 0,
+      "changed_duplicate_dispatches": 0,
+      "binary_dispatches": 0,
+      "revoked_file_fetches": 0,
+      "revocation_during_download_dispatches": 0,
+      "verified_fetches": 5,
+      "fixed_model_requests": 9,
+      "real_wecom": false,
+      "real_model": false
+    },
+    "productionPackage": {
+      "name": "wecode.wecom-bot-0.1.10-aarch64-apple-darwin.zip",
+      "bytes": 3880522,
+      "zipSha256": "8335a1f693b29c826ce7db0edb57151c7e4d5a757b80f71468b783bc98d81d89",
+      "entrySha256": "1b79000fa75c393c2b8518bae3a84c4b03cbf77974ff40dc60441f4cf6f7523b",
+      "managedSeal": "952b5697d5c1ca4b89a038e01e0b2bf55e67596b8929c0eb383d63d8c4fde502",
+      "verifiedByInstalledHost": true,
+      "archiveVerification": "Default cargo features (no fixture). SHA256SUMS and ZIP CRCs checked; all eight entries match the staged production package byte-for-byte. The detached publisher signature is absent; the ARM64 binary has an ad-hoc linker signature verified with codesign --verify --strict (no Developer ID)."
+    },
+    "scope": "The private TUI/FileModel/WebSocket peer checks above ran against the feature-gated fixture binary only. The separate normal package was installed and verified by the same host without authenticating to a commercial bot or sending a model request. This is neither a new official release nor commercial end-to-end evidence."
+  }
 }
