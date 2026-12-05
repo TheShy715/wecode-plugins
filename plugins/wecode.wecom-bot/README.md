@@ -84,7 +84,7 @@ python3 -B tests/installed.py --fixture-bin target/release/wecode-wecom-bot --la
 - 已完成任务的公开文本产物可通过 `/file` 回到原聊天。不会读取消息或模型指定的本机文件路径；上传使用每片最多 512 KiB 的原始字节，逐片核对 ACK，丢失 ACK 不当成已送达，也不盲目重发。
 - 原始 PNG 的 SHA-256 用于确认重投身份，宿主向模型提供实际图片；普通会话按 WeCode 的图片附件合同保存，高级受限路径不承诺冷读原文件。商业服务域名、配额、回复时间窗与送达仍需要真实测试账号验证，不能由本机合成对端代替。当前不会显示逐 Token 增量，入站文件仅支持上述 UTF-8 文本和静态 PNG。
 
-本机普通输入依然不会发到企微。0.1.11 的独立作者已验证显式文字经原已配对本人私聊发送的底层合同，确认只表示该渠道接受消息，不表示对方已读；回执未知不会自动重发。当前尚未接入 TUI/Web 显式发送入口，[实装双机器人证据](validation/ordinary-operator-delivery-macos.json)使用本地合成对端，不代表商业企微已验收。
+本机普通输入依然不会发到企微。使用提供[原会话发送操作](https://github.com/TheShy715/wecode/blob/main/docs/guide/chat.md#明确发一条文字到原聊天)的 WeCode 时，可以在普通 TUI/Web 会话中单独编辑一条文字，经原已配对本人私聊发送。渠道确认不代表对方已读，回执未知不会自动重发。[实装双机器人运输证据](validation/ordinary-operator-delivery-macos.json)和[实装界面证据](https://github.com/TheShy715/wecode/blob/main/experiments/plugins/plugin-first/wecom-bot/native-operator-ui-macos.json)均使用本地合成对端，不代表商业企微已验收。
 
 ## 协议来源及无凭据验证
 
