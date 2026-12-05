@@ -20,6 +20,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 from installed import BOT, DUMMY, MEMBER, PKG, Synthetic, api, binary_setup, dumped, sha, write
 from native_panel import Tui, label, open_plugins
 import ordinary_memory as memory
+import ordinary_controls as controls
 from owner_workspace_ui import accepted, choose, close_private_windows
 
 
@@ -173,6 +174,8 @@ class Fixed(http.server.BaseHTTPRequestHandler):
                 else:
                     assert n == 4 and json.loads(receipts[-1])["value"]["created"] is True, receipts[-1]
                     message = {"role":"assistant","content":"The checked report is intake-report.txt."}
+            elif controls.FIRST.fullmatch(user) or user in (controls.CORRECTION, controls.FRESH):
+                message = controls.reply(user, messages, receipts, declarations, tool)
             elif user in (memory.FIRST,memory.LOCAL,memory.RETURN):
                 message=memory.reply(self.server,user,messages)
             else:
@@ -219,6 +222,7 @@ async def run(root, args):
     peer = Synthetic()
     wire = await asyncio.start_server(peer.conn,"127.0.0.1",0)
     tui = None
+    observer = None
     started = False
     try:
         port = wire.sockets[0].getsockname()[1]
@@ -262,6 +266,18 @@ async def run(root, args):
         started=True
         assert manage("start")["start_requested"]
         await peer.wait(lambda: peer.active is not None,"owner subscription")
+        if args.scenario == "controls":
+            def open_history_tui():
+                nonlocal observer
+                observer = Tui(root, launcher, profile, env, "controls-history.sock", cwd=project)
+                return observer
+
+            facts = await controls.check(peer, open_history_tui, model, base, project, daemon, manage,
+                                         f"Batch QA-{os.urandom(4).hex()}: create a stock label for 13.")
+            return dict(scenario=args.scenario, app_sha256=sha(app), launcher_sha256=sha(launcher),
+                        tui_sha256=sha(app.with_name("wecode-tui")), plugin_sha256=sha(args.fixture_bin),
+                        installed_seal=seal, ordinary_native_session=True,
+                        model_http_requests=len(model.observed), real_wecom=False, real_model=False, **facts)
         query={"skill":SKILL_QUERY,"memory":memory.FIRST}.get(args.scenario,ASK_QUERY)
         await peer.emit("outside",query,sender="not-the-owner")
         await peer.emit("intake",query)
@@ -318,7 +334,9 @@ async def run(root, args):
         if started:
             try: manage("stop")
             except (OSError,KeyError,AssertionError): pass
-        if tui: await close_private_windows([tui],base)
+        windows = [window for window in (tui, observer) if window is not None]
+        if windows:
+            await close_private_windows(windows, base)
         wire.close(); await wire.wait_closed(); model.shutdown(); model.server_close()
 
 
@@ -326,7 +344,7 @@ if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--launcher",required=True,type=Path)
     parser.add_argument("--fixture-bin",required=True,type=Path)
-    parser.add_argument("--scenario",choices=["skill","old-questions","questions","memory"],required=True)
+    parser.add_argument("--scenario",choices=["skill","old-questions","questions","memory","controls"],required=True)
     parser.add_argument("--web-probe",type=Path,help="Optional installed-ordinary-question.mjs companion (Chrome)")
     opts=parser.parse_args()
     opts.launcher=opts.launcher.resolve(strict=True); opts.fixture_bin=opts.fixture_bin.resolve(strict=True)
