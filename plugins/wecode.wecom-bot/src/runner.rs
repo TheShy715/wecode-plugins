@@ -46,7 +46,17 @@ pub async fn run(
     host_port: Option<u16>,
     shutdown: impl Future<Output = ()>,
 ) -> io::Result<()> {
-    let _runner_lock = state.acquire_runner()?;
+    let lease = state.acquire_runner()?;
+    run_locked(state, lease, endpoint, host_port, shutdown).await
+}
+
+pub(crate) async fn run_locked(
+    state: StateDir,
+    _runner_lock: std::fs::File,
+    endpoint: Endpoint,
+    host_port: Option<u16>,
+    shutdown: impl Future<Output = ()>,
+) -> io::Result<()> {
     let mut settings = state.settings()?;
     #[cfg(feature = "fixture")]
     let endpoint = match settings.fixture_peer {

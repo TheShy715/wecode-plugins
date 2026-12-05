@@ -1,0 +1,63 @@
+{
+  "scope": "W-258 Linux x86_64; two real Rust plugin releases/candidates, separate OS processes, SQLite on disk, synthetic local WeCom WebSocket and fixed A2A peer. This is not a real tenant or an installed host test.",
+  "base": "6baf24c7b2ef66c60882a8f43b2c2d3d46a43371",
+  "historicalPluginGitTree": "dfd88a7e761b1b25df923c49c07f44c257820b83",
+  "candidateSourceGitBlobs": {
+    "src/config.rs": "d2ea61c88a0067d6f7fdb36a9d5ce0aacba3a5e0",
+    "src/manager/lifecycle.rs": "80a23f7456621e7f549f256b19663cd6cd6d9d4a",
+    "src/runner.rs": "acd64ab47b148104b2dec77dd8f8c9375dd742f6"
+  },
+  "build": "rustc 1.100.1; cargo build --locked --release --features fixture",
+  "red": {
+    "unmodifiedBinarySha256": "766fd6e61cbcde60f46f2252d40526ca580c65647bd84aa56e1ffa7018f33c66",
+    "control": "Old 0.1.2 was stopped by host EOF without Stop; base 0.1.10 acquired this revision. While the incumbent process was suspended holding its real lease, a second manager removed the running bot's durable start intent and derived package lease.",
+    "failure": "AssertionError: contender revoked incumbent intent"
+  },
+  "commonToAllThreeIndependentGreenRuns": {
+    "oldBinarySha256": "1f0f758b3962955f2b0a44bc9dac53e443a0c16292afcc7c011bdb40c1c0c751",
+    "candidateBinarySha256": "981f6d3c1bfdee8207fa3b0b8bb20f9e1459d4eb076db517816e32dff2560653",
+    "oldVersion": "0.1.2",
+    "candidateVersion": "0.1.10",
+    "oldCommit": "b79b150bbe555aab8c7f88cb3cc639b338b59e43",
+    "originalDatabaseBytes": 40960,
+    "originalEventKey": "wb-event-46e7a90d97d71e6ec985985fbdbcea8fa8f60cb24d0442760c28061c2f05da95",
+    "originalTask": "opaque-task-73",
+    "rowsPreservedBeforeAndAfterReplay": {
+      "bot_scopes": 1,
+      "bot_inbox": 1,
+      "bot_delivery": 1,
+      "bot_authorities": 1
+    },
+    "originalSessionAndTaskVisibleAfterMigration": true,
+    "settingsPreserved": true,
+    "liveOldRunnerPreventedMigration": true,
+    "rollbackStartRefusal": "setup_required",
+    "contenderReconciliations": 2,
+    "revisionSurvivedHandoff": true,
+    "positiveStatusReply": true,
+    "websocketSubscriptions": 3,
+    "originalHostSubmissions": 1,
+    "duplicateHostSubmissions": 0,
+    "duplicateFinalDeliveries": 0,
+    "finalStopReleasedLease": true
+  },
+  "originalAndMigratedDatabaseHashesBeforeStartingNewBinary": [
+    "4e77bcc5b6d407c0519b429c7069fe1bfa0220b984568eccdfd158eaeba1f6fa",
+    "5aace98fa7205d29dcb2e373dac1b37c8d2115e19a1bf1e05462af7e6d86bcb3",
+    "98e6666ad1b2143983b58059cf6527d07410e37e64f4e9cd9f39d0a1a7c54d9a"
+  ],
+  "checks": [
+    "Each 40,960-byte database was created by the pinned pre-multibot binary after an actual request and acknowledged final. New catalogue reads did not alter its bytes. All values in the scope, event, delivery and authority rows were compared again after cold redelivery.",
+    "The live old process prevented migration. After EOF, migration preserved settings bytes, bot identity, original thread/run and requested start. Downgrading could not authorize the migrated bot. No keys or SQLite files are included here.",
+    "The suspended incumbent held the kernel lock while the challenger restored a deliberately removed aggregate marker on two independent ticks without changing desired.json or opening a second subscription. After normal incumbent EOF, the challenger subscribed and continued the original session with the same revision.",
+    "Replayed original event did reach the fixed task peer (GetTask observed); no new SendMessage, no extra final. A fresh status request returned the original result. An explicit Stop removed the final package lease.",
+    "cargo fmt -- --check; cargo test --locked --release --features fixture: 63 passed, 0 failed; cargo clippy --locked --release --all-targets --features fixture -- -D warnings; git diff --check."
+  ],
+  "reproduceFromPluginRepoRoot": [
+    "Use two temporary output locations. Export the old source with git archive b79b150bbe555aab8c7f88cb3cc639b338b59e43:plugins/wecode.wecom-bot | tar -x -C \"$OLD\".",
+    "Build both plugin Cargo.toml manifests with cargo build --locked --release --features fixture. Copy each produced wecode-wecom-bot to its own path before reusing a shared target directory.",
+    "python3 -B plugins/wecode.wecom-bot/tests/legacy_migration.py /path/to/old-bot /path/to/candidate-bot"
+  ],
+  "existingInstalledHostEvidence": "multibot-macos.json covers distinct concurrent bots, failed authorization of one while the other remains live, independent stop/unbind, actual installed TUI closure and last-slot automatic host exit. It does not test historic SQLite migration.",
+  "limits": "Not release authentication, native Windows private storage, or a live enterprise workspace. The two synthetic current supervisors exercise overlapping old/new hosts' public background contract, not the host upgrade algorithm."
+}

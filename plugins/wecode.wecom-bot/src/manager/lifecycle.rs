@@ -66,10 +66,17 @@ pub(crate) fn serve(
                         }
                         let Some(revision)=wanted else {continue};
                         if terminal.contains_key(&bot.key) {continue;}
+                        // Another supervisor may already own this exact start revision.
+                        // Only an elected worker may retire it; retry a busy lease next tick.
+                        let lease = match bot.state.acquire_runner() {
+                            Ok(lease) => lease,
+                            Err(error) if error.kind() == io::ErrorKind::WouldBlock => continue,
+                            Err(_) => {terminal.insert(bot.key,revision); continue;}
+                        };
                         let (stop,mut stopped)=watch::channel(false);
                         running.insert(bot.key.clone(),Running{revision:revision.clone(),stop});
                         workers.spawn(async move {
-                            let _ = runner::run(bot.state.clone(),Endpoint::official(),Some(port),async {
+                            let _ = runner::run_locked(bot.state.clone(),lease,Endpoint::official(),Some(port),async {
                                 let _ = stopped.changed().await;
                             }).await;
                             (bot,revision,*stopped.borrow())

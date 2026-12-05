@@ -75,6 +75,17 @@ fn invalid(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
 }
 
+// fs2 uses different OS error codes for an occupied lease on Unix and Windows.
+fn try_exclusive(file: &File) -> io::Result<bool> {
+    match FileExt::try_lock_exclusive(file) {
+        Ok(()) => Ok(true),
+        Err(error) if error.raw_os_error() == fs2::lock_contended_error().raw_os_error() => {
+            Ok(false)
+        }
+        Err(error) => Err(error),
+    }
+}
+
 impl Settings {
     pub(crate) fn valid_id(id: &str) -> bool {
         !id.is_empty()
@@ -356,18 +367,19 @@ impl StateDir {
             }
             Err(error) => return Err(error),
         };
-        FileExt::try_lock_exclusive(&file)
-            .map_err(|_| invalid("connection is already running or locked"))?;
-        Ok(file)
+        if try_exclusive(&file)? {
+            Ok(file)
+        } else {
+            Err(io::Error::new(
+                io::ErrorKind::WouldBlock,
+                "connection is already running or locked",
+            ))
+        }
     }
 
     fn running(&self) -> io::Result<bool> {
         match Self::open_regular(&self.0.join("runner.lock")) {
-            Ok(file) => Ok(match FileExt::try_lock_exclusive(&file) {
-                Ok(()) => false,
-                Err(error) if error.kind() == io::ErrorKind::WouldBlock => true,
-                Err(error) => return Err(error),
-            }),
+            Ok(file) => Ok(!try_exclusive(&file)?),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
             Err(error) => Err(error),
         }
