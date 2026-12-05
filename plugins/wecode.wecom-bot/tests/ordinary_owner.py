@@ -30,6 +30,14 @@ LOCAL_TOOL = "PRIVATE-LOCAL-TOOL-OUTPUT"
 LOCAL_ANSWER = "PRIVATE-LOCAL-ANSWER"
 
 
+def input_has_source(lines, label, text):
+    # Live input bands have a heading; a settled run may already have
+    # reopened the native saved transcript, where label and body share one line.
+    return any(row.strip() == f"{label}：{text}" or
+               (row.strip() == label and i + 1 < len(lines) and lines[i+1].strip() == text)
+               for i, row in enumerate(lines))
+
+
 class FixedModel(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -106,6 +114,22 @@ async def check(root, options):
     browser = None
     started = False
 
+    async def check_tui_source(label, text):
+        if options.check_origins:
+            # SSE completion can paint before /inputs; wait for THIS body and label,
+            # not an identically labelled earlier turn somewhere on the screen.
+            until = asyncio.get_running_loop().time() + 12
+            while True:
+                lines = tui.screen().splitlines()
+                if input_has_source(lines, label, text):
+                    return
+                if asyncio.get_running_loop().time() >= until:
+                    if options.artifacts:
+                        (options.artifacts / "ordinary-input-origins-tui-failure.txt").write_text(tui.screen())
+                    raise AssertionError(f"input did not have its own {label} label; visible input chrome: "
+                                         + repr([row for row in lines if label in row or text in row]))
+                await asyncio.sleep(.1)
+
     async def browser_signal(name):
         deadline = asyncio.get_running_loop().time() + 35
         while not (root / name).exists():
@@ -162,6 +186,7 @@ async def check(root, options):
             spec = root / "web-fixture.json"
             write(spec, dict(base=base, fixture="ordinary-owner-alternation-v1", sync=str(root),
                              firstReply="Verified " + marker, localReply=LOCAL_ANSWER,
+                             inputOrigins=[QUERY, LOCAL_QUERY, FOLLOW] if options.check_origins else None,
                              finalReply=PUBLIC_FOLLOW_PREFIX + "owner-probe.txt.",
                              artifacts=str(options.artifacts) if options.artifacts else None))
             browser = await asyncio.create_subprocess_exec(
@@ -176,10 +201,12 @@ async def check(root, options):
                 (options.artifacts / "ordinary-management-tui.txt").write_text(tui.screen())
             await tui.select("私聊")
             await tui.wait("Verified " + marker)
+            await check_tui_source("来自外部聊天", QUERY)
             frames = {key: len(value) for key, value in peer.posts.items()}
             notices = len(peer.notices)
             tui.text(LOCAL_QUERY)
             await tui.wait(LOCAL_ANSWER)
+            await check_tui_source("WeCode 续问 · 不回传", LOCAL_QUERY)
             assert {key: len(value) for key, value in peer.posts.items()} == frames
             assert len(peer.notices) == notices
             assert len(model.requests) == 4
@@ -191,6 +218,9 @@ async def check(root, options):
         assert second["stream"]["content"] == PUBLIC_FOLLOW_PREFIX + "owner-probe.txt.", second["stream"]["content"]
         if options.alternation:
             await tui.wait(second["stream"]["content"], limit=20)
+            await check_tui_source("来自外部聊天", FOLLOW)
+            if options.check_origins and options.artifacts:
+                (options.artifacts / "ordinary-input-origins-tui.txt").write_text(tui.screen())
         web = None
         if browser:
             await browser_signal("browser-complete")
@@ -215,6 +245,9 @@ async def check(root, options):
         assert saved["threadId"] == session["threadId"] and saved["runId"] == session["runId"]
         assert saved["project"]["workingDirectory"] == str(project.resolve())
         assert saved["project"]["matchesCurrent"] is True and saved["savedToolsReplayVersion"] == 1
+        if options.check_origins:
+            assert [(r["text"], r.get("source")) for r in saved["entries"] if r["kind"]=="user"] == [
+                (QUERY, "external"), (LOCAL_QUERY, "local"), (FOLLOW, "external")]
         if options.alternation:
             assert LOCAL_ANSWER in dumped(saved["entries"])
             assert "Verified " + marker in dumped(saved["entries"])
@@ -232,6 +265,7 @@ async def check(root, options):
                     model_requests=expected_requests, local_turn_completed=options.alternation,
                     channel_after_local=options.alternation, private_payload_excluded=options.alternation,
                     existing_tui_followed_latest=options.alternation,
+                    native_input_origins=options.check_origins,
                     cold_history_extra_requests=0, duplicate_extra_requests=0, unauthorized_replies=0,
                     first_working_reply_ms=working_ms, working_and_final_on_same_stream=True,
                     web=web, real_wecom=False, real_model=False)
@@ -261,8 +295,11 @@ if __name__ == "__main__":
                         help="require a completed local tool turn between channel messages")
     parser.add_argument("--browser-probe", type=Path,
                         help="path to installed-ordinary-follow.mjs in the WeCode checkout")
+    parser.add_argument("--check-origins", action="store_true", help="verify the original tools chat identifies each inbound and local input")
     parser.add_argument("--artifacts", type=Path, help="optional screenshot directory for the synthetic journey")
     options = parser.parse_args()
+    if options.check_origins and not options.alternation:
+        parser.error("--check-origins requires --alternation")
     if options.browser_probe:
         if not options.alternation:
             parser.error("--browser-probe requires --alternation")
