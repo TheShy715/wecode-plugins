@@ -1,0 +1,159 @@
+{
+  "task": "W-255 / PNG sent as a file; no new host or channel framework",
+  "dateUtc": "2026-12-05",
+  "platform": "26.7.3 macOS arm64",
+  "host": {
+    "source": "e379a4b5a3090e53629bd43cdadcddb561d64284",
+    "installed": "dev-de5e1d4846d84312",
+    "appSHA256": "9a8909d54b6738b1d388d1dc6a8c7362d79d0ec1f52f0e756f0fe92f3cadf335",
+    "build": "cargo dev-install"
+  },
+  "author": {
+    "source": "84e156bca25db3cdf4b92cf09f852788565ab7ef",
+    "version": "0.1.12",
+    "fixtureBinarySHA256": "3a3f63794f21d9203c9570f28545cf51c8c72d33f8b6ecb959e445f09930b9c4",
+    "managedPackageSHA256": "089901ad3ae853d3d01f53c0915e1dc68f1b183d99414e0261e7460bf3a75950"
+  },
+  "prior": {
+    "source": "edf948cb9944139b659c2b471b99e787ea65e78b",
+    "version": "0.1.11",
+    "fixtureBinarySHA256": "6ca7bd0c24cb19df1b49962bbf2baef07b2ec2ea79b2d877336f3f1d43d018ad",
+    "managedPackageSHA256": "709b2bb860fd2fced96185e89f4eead2468112906fd493c567d3de41dafda64c"
+  },
+  "redControls": {
+    "sameBytesSentAsImageThenFileOnUnchangedOldAuthor": {
+      "host_app_sha256": "9a8909d54b6738b1d388d1dc6a8c7362d79d0ec1f52f0e756f0fe92f3cadf335",
+      "installed_fixture_package": "709b2bb860fd2fced96185e89f4eead2468112906fd493c567d3de41dafda64c",
+      "image": "2×1 PNG: ff00000000ff",
+      "samePngAsFile": "未读取这个文件。请发送 64 KiB 以内的 UTF-8 文本，并确认已允许文件来源。",
+      "downloads": 2,
+      "requestsAfterFileSubtractImage": 0,
+      "sha256": "6c54d5b23a761aa92da26a45323650a806dee032e1670974e7d48bb0d3c2832a",
+      "subscriptions": 1
+    },
+    "discardedUnpublishedCandidate": {
+      "version": "0.1.12 first draft",
+      "fixtureBinarySHA256": "7585f7f70df9e1cd49bebad14cc8ddfae557376ba8a55f540e464afc9e379d4b",
+      "managedPackageSHA256": "d80c689af63c706b34096c81220c8f07c890479b4eb6c5bb1bb868f25a8b54a8",
+      "firstAttempt": "A second, independent permission file was insufficient. The first ordinary installed journey passed source binding/revocation and rollback text, but the negative controls below then failed. This build was not shipped.",
+      "oldTextRegrant": {
+        "sequence": "0.1.12 approved PNG file → 0.1.11 clears/re-saves only its text source → 0.1.12",
+        "expectedPngDispatches": 0,
+        "actualPngResult": "PNG 6c54d5b23a761aa92da26a45323650a806dee032e1670974e7d48bb0d3c2832a ff00000000ff"
+      },
+      "oldUnbindSameOwnerDirectory": {
+        "sequence": "0.1.12 approved PNG file → 0.1.11 TUI stops and unbinds → 0.1.11 installed private Web re-enrolls same Bot ID, private owner and project → 0.1.12",
+        "result": "Incorrectly delivered the same original pixels",
+        "fileGrantBytesUnchanged": true,
+        "ownerProjectBytesAndTicketUnchanged": true,
+        "ownerProjectFileObjectWasReplaced": true
+      }
+    },
+    "legacyFormatCompatibilityProbe": {
+      "artifact": "709b2bb860fd2fced96185e89f4eead2468112906fd493c567d3de41dafda64c",
+      "kind": "Independent isolated private-state format experiment. Only this format experiment prepared the two-element record directly; the product journeys below never wrote permissions, pairings or receipts by hand.",
+      "oldReadsTupleAsText": true,
+      "oldUiResaveSameSettingWritesObject": true,
+      "fixedModelRequests": 2
+    }
+  },
+  "greenControls": {
+    "sameSourceUpgradeAndRollback": {
+      "host_app_sha256": "9a8909d54b6738b1d388d1dc6a8c7362d79d0ec1f52f0e756f0fe92f3cadf335",
+      "installed_fixture_package": "089901ad3ae853d3d01f53c0915e1dc68f1b183d99414e0261e7460bf3a75950",
+      "prior_author": "0.1.11",
+      "candidate_author": "0.1.12",
+      "old_package": "709b2bb860fd2fced96185e89f4eead2468112906fd493c567d3de41dafda64c",
+      "prior_fixture_binary": "6ca7bd0c24cb19df1b49962bbf2baef07b2ec2ea79b2d877336f3f1d43d018ad",
+      "selection_revisions": [
+        2,
+        3,
+        4,
+        5
+      ],
+      "actual_input_png_sha256": "6c54d5b23a761aa92da26a45323650a806dee032e1670974e7d48bb0d3c2832a",
+      "model_decoded_pixel_bytes": "ff00000000ff",
+      "original_image_and_png_file_same": true,
+      "legacy_grant_png_dispatches": 0,
+      "changed_duplicate_kind_dispatches": 0,
+      "same_file_duplicate_dispatches": 0,
+      "foreign_sender_fetches": 0,
+      "in_flight_revocation_dispatches": 0,
+      "revoked_fetches": 0,
+      "rollback_text_original_read": true,
+      "rollback_png_dispatches": 0,
+      "old_version_regrant_png_dispatches": 0,
+      "model_requests": 4,
+      "wire_connections": 5,
+      "real_wecom": false,
+      "real_model": false
+    },
+    "namedSlotSameOwnerAndProjectRebind": {
+      "host_app_sha256": "9a8909d54b6738b1d388d1dc6a8c7362d79d0ec1f52f0e756f0fe92f3cadf335",
+      "installed_fixture_package": "089901ad3ae853d3d01f53c0915e1dc68f1b183d99414e0261e7460bf3a75950",
+      "previous_author": "0.1.11",
+      "candidate": "0.1.12",
+      "prior_seal": "709b2bb860fd2fced96185e89f4eead2468112906fd493c567d3de41dafda64c",
+      "same_ordinary_host": true,
+      "same_bot_owner_project_and_ticket": true,
+      "legacy_pair_record_equal_content_replaced_object": true,
+      "legacy_file_grant_unchanged": true,
+      "old_author_repair_png_dispatches": 0,
+      "new_author_unbind_clears_file_grant_and_witness": true,
+      "new_author_repair_without_grant_fetches": 0,
+      "successful_explicitly_permitted_pngs": 3,
+      "actual_input_png_sha256": "6c54d5b23a761aa92da26a45323650a806dee032e1670974e7d48bb0d3c2832a",
+      "pixels": "ff00000000ff",
+      "selection_revisions": [
+        2,
+        3
+      ],
+      "model_requests": 3,
+      "subscriptions": 8,
+      "real_wecom": false,
+      "real_model": false
+    },
+    "previousUtf8ThreeTurnFlow": {
+      "host_app_sha256": "9a8909d54b6738b1d388d1dc6a8c7362d79d0ec1f52f0e756f0fe92f3cadf335",
+      "installed_fixture_package": "089901ad3ae853d3d01f53c0915e1dc68f1b183d99414e0261e7460bf3a75950",
+      "original_bytes": 47,
+      "original_sha256": "4f488124f94b1a45cac569d1942844cad5851232f7fc13d7ccaa2314a183012a",
+      "external_original_exact": true,
+      "native_tui_original_exact": true,
+      "external_after_private_turn_exact": true,
+      "private_input_disclosed": false,
+      "unchanged_duplicate_dispatches": 0,
+      "old_image_grant_file_fetches": 0,
+      "wrong_sender_fetches": 0,
+      "changed_duplicate_dispatches": 0,
+      "binary_dispatches": 0,
+      "revoked_file_fetches": 0,
+      "revocation_during_download_dispatches": 0,
+      "verified_fetches": 5,
+      "fixed_model_requests": 9,
+      "real_wecom": false,
+      "real_model": false
+    }
+  },
+  "engineering": {
+    "tests": "cargo test --locked --offline --features fixture --lib: 46 passed",
+    "lint": "cargo clippy --locked --offline --all-targets --features fixture -- -D warnings: exit 0",
+    "format": "cargo fmt --all --check",
+    "build": "cargo build --locked --offline --release --features fixture --bin wecode-wecom-bot"
+  },
+  "entryPoints": [
+    "Installed TUI /plugins file-source setup, typed affirmative grant, selection reopen after live enable, Stop, Unbind; ordinary private native sessions.",
+    "For the named-slot tests initial pairing and re-pairing used the installed Web /plugins → 添加连接 and isolated native-author setup page (manual synthetic values plus a real once-only proof from the synthetic owner). No author directly selected a workspace or wrote a grant aside from the separately identified format experiment. The fixture only substituted loopback network/TLS endpoints.",
+    "0.1.11 and 0.1.12 were installed into the managed store in an isolated profile; all version transitions used the normal installed wecode plugins enable entry. Same actual host executable throughout."
+  ],
+  "rerun": [
+    "python3 -B tests/ordinary_media.py --launcher <installed-wecode> --fixture-bin <current-author-fixture> --previous-png-package <0.1.11-managed-package-directory>",
+    "Add --rebind-png --wecode-web <wecode-source/web> for actual browser same-owner pairing; needs tmux, isolated Chromium/Chrome and Playwright.",
+    "python3 -B tests/ordinary_media.py --launcher <installed-wecode> --fixture-bin <current-author-fixture> --files"
+  ],
+  "notCovered": [
+    "Only existing bounded, fully decoded static PNGs (512 KiB, dimensions ≤2048, ≤1,048,576 pixels) and UTF-8 text (64 KiB); not arbitrary binaries, Office, PDF, group attachment intake or speculative streaming.",
+    "Local synthetic WebSocket/HTTPS and fixed HTTP model with actual PNG decode; not a commercial WeCom transfer or real-model visual reasoning. No public release or day-to-day installation.",
+    "File source and ordinary photo approval remain separate. Redelivery may fetch the bounded original again for identity checks, but never creates a second model task."
+  ]
+}
