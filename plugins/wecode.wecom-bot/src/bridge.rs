@@ -1,6 +1,8 @@
 //! Authorized WeCom event -> ordinary, durable local A2A task. No model/agent implementation here.
 mod admission;
 mod host;
+#[cfg(test)]
+mod recovery_tests;
 
 pub(crate) fn ordinary_task_reference(id: &str) -> Option<(&str, &str)> {
     host::NativeReference::parse(id).map(|reference| (reference.thread, reference.run))
@@ -503,19 +505,32 @@ impl Bridge {
         }
         let fence = ticket.fence;
         if let Some(ready) = ticket.ready.take() {
-            return match ready {
-                Admission::Original(r) => self.read(r, true).await,
-                Admission::New(r) => {
-                    if act == Action::Stop
-                        && let Some(e) = r.target.as_deref()
-                    {
-                        let original = self.resolve_resume(self.db.get(e)?).await?;
-                        self.cancel_once(&original).await?;
-                    }
-                    self.read(r, false).await
-                }
-                _ => Err(BridgeError::Storage),
+            let (row, replay) = match ready {
+                Admission::Original(r) => (r, true),
+                Admission::New(r) => (r, false),
+                _ => return Err(BridgeError::Storage),
             };
+            if act == Action::Stop
+                && let Some(target) = row.target.as_deref()
+            {
+                if !still_current() {
+                    return Err(BridgeError::Denied);
+                }
+                let original = self.resolve_resume(self.db.get(target)?).await?;
+                if !still_current() {
+                    return Err(BridgeError::Denied);
+                }
+                // Only the authorized Stop path (including an exact redelivery)
+                // can take this persisted intent after its original run appears.
+                // Status and receipt reads never consume it.
+                let result = if self.cancel_once(&original).await? {
+                    self.db.get(&original.event)?
+                } else {
+                    original
+                };
+                return self.render(row, result, replay).await;
+            }
+            return self.read(row, replay).await;
         }
         ticket
             .turn
@@ -762,7 +777,7 @@ impl Bridge {
             "sending" | "unknown" if original.task.is_none() => Some((
                 State::Unknown,
                 if row.action == "stop" {
-                    "已请求停止，但还不能确认任务是否已停止。"
+                    "已收到停止要求，但还不能确认任务是否已停止。可以再次发 /stop。"
                 } else if original.resume_applied {
                     "原会话的恢复已确认，但未能确认这条新要求是否提交。请先在本机查看，不会自动重发。"
                 } else if original.resume_from.is_some() {
@@ -793,7 +808,7 @@ impl Bridge {
             )),
             "resume_input_rejected" => Some((
                 State::Busy,
-                "原会话的恢复已确认，但这条新要求没有提交。请在 WeCode 查看当前状态，再发一条新消息。",
+                "原会话的恢复已确认，但这条新要求没有提交。请在 WeCode 核对状态后，再发 /resume 加上下一步要求。",
             )),
             "model_unavailable" => Some((
                 State::Failed,
