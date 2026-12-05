@@ -108,16 +108,8 @@ fn run_background(state: StateDir, port: u16) -> Result<(), String> {
     .map_err(|_| "background handshake failed")?;
     drop(output);
     drop(input);
-    let (closed, eof) = tokio::sync::oneshot::channel();
-    std::thread::spawn(move || {
-        let mut input = io::stdin().lock();
-        // Background protocol has no further frames. Unexpected bytes, a
-        // broken pipe or EOF all close the operator-authorized connection.
-        let mut unexpected = [0u8];
-        let _ = input.read(&mut unexpected);
-        let _ = closed.send(());
-    });
-    manager::serve(state, port, eof).map_err(str::to_owned)
+    let (texts, eof) = crate::operator::listen(provider.clone());
+    manager::serve(state, port, eof, texts).map_err(str::to_owned)
 }
 
 fn compatible(provider: &Value, service: &str) -> bool {

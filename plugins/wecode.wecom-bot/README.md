@@ -2,7 +2,7 @@
 
 让专门获准的企微成员把任务交给你指定的本机 WeCode 实例，并在原私聊或指定群聊中查看结果、查询状态或停止任务。机器人不运行另一套 Agent，也不需要公网回调服务器。
 
-**0.1.10 是本地候选，不是公开发行版。** 没有在官方目录登记下载包；目前不能用 `wecode plugins install wecom-bot` 从网上安装。普通用户端的商业账号、群可见性及实际送达仍需使用专用测试 Bot 验收。本插件不读取现有企微客户端的登录态。
+**0.1.11 是本地开发候选，不是公开发行版。** 没有在官方目录登记下载包；目前不能用 `wecode plugins install wecom-bot` 从网上安装。普通用户端的商业账号、群可见性及实际送达仍需使用专用测试 Bot 验收。本插件不读取现有企微客户端的登录态。
 
 ## 从 WeCode 连接并使用
 
@@ -16,7 +16,7 @@
 
 ## 安装本地候选
 
-1. 在 WeCode 源码根目录用 `cargo dev-install` 安装同时支持 `background.service.v1`、`a2a.tool-scope.v1`、`channel.workspace.v1`、`channel.tool-conversation.v1` 和 `ui.management-confirmation.v1` 的宿主。准备独立的本机测试实例和工作区，配置获准使用的模型；不要拿日常实例的插件选择、对话、记忆或账号做测试。
+1. 在 WeCode 源码根目录用 `cargo dev-install` 安装满足 [`package/plugin.json`](package/plugin.json) 中 `host_requires` 的宿主。0.1.11 新增 `channel.operator-delivery.v1` 要求，不能安装于仍不支持该合同的旧宿主；无需因此替换仍在使用的 0.1.10。准备独立的本机测试实例和工作区，配置获准使用的模型；不要拿日常实例的插件选择、对话、记忆或账号做测试。
 2. 在本插件源码目录构建当前平台的 Release 包：
 
    ```sh
@@ -29,7 +29,7 @@
    ```sh
    "$APP" plugin-packages install "$STORE" "$PACKAGE"
    "$APP" plugin-packages verify "$STORE"
-   wecode plugins enable wecode.wecom-bot@0.1.10 --profile "$PROFILE"
+   wecode plugins enable wecode.wecom-bot@0.1.11 --profile "$PROFILE"
    ```
 
    对于**没有受管库的新实例**，先按宿主的[公开作者上手指南](https://github.com/TheShy715/wecode/blob/main/docs/plugins/README.md)用 `plugin-packages init-managed` 建立新库，并将独立 profile 绑定该库、实例库和实例名。不要照抄示例的修订号 0 覆盖已有实例。平台要求受管私有目录可保护凭据；当前安全存储实现是 Unix 私有目录，不能把一个可构建的 Windows 包当成已可用于保存真实 Secret 的版本。
@@ -83,6 +83,8 @@ python3 -B tests/installed.py --fixture-bin target/release/wecode-wecom-bot --la
 - 本人私聊也可发送一个 64 KiB 以内的 UTF-8 文本文件。在本机 `/plugins → 企微机器人 → 添加机器人 → 已配对机器人：管理文本文件来源` 允许下载来源。旧的图片许可不会自动允许文件；解绑或更换工作区绑定后需重新允许。发送后可在企微或原来的 WeCode 会话继续问文件内容。只传原始字节，不把文件写进项目，也不根据文件名猜类型；其他文件格式暂不支持。
 - 已完成任务的公开文本产物可通过 `/file` 回到原聊天。不会读取消息或模型指定的本机文件路径；上传使用每片最多 512 KiB 的原始字节，逐片核对 ACK，丢失 ACK 不当成已送达，也不盲目重发。
 - 原始 PNG 的 SHA-256 用于确认重投身份，宿主向模型提供实际图片；普通会话按 WeCode 的图片附件合同保存，高级受限路径不承诺冷读原文件。商业服务域名、配额、回复时间窗与送达仍需要真实测试账号验证，不能由本机合成对端代替。当前不会显示逐 Token 增量，除上述 UTF-8 文本外不支持接收入站文件。
+
+本机普通输入依然不会发到企微。0.1.11 的独立作者已验证显式文字经原已配对本人私聊发送的底层合同，确认只表示该渠道接受消息，不表示对方已读；回执未知不会自动重发。当前尚未接入 TUI/Web 显式发送入口，[实装双机器人证据](validation/ordinary-operator-delivery-macos.json)使用本地合成对端，不代表商业企微已验收。
 
 ## 协议来源及无凭据验证
 

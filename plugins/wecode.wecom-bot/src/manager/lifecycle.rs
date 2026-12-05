@@ -1,20 +1,23 @@
 use super::{Bot, Manager};
-use crate::{config::StateDir, runner, wire::Endpoint};
-use std::{collections::HashMap, io, time::Duration};
+use crate::{config::StateDir, operator, runner, wire::Endpoint};
+use std::{collections::HashMap, io, sync::Arc, time::Duration};
 use tokio::{
-    sync::{oneshot, watch},
+    sync::{mpsc, oneshot, watch},
     task::JoinSet,
 };
 
 struct Running {
     revision: String,
     stop: watch::Sender<bool>,
+    delivery: mpsc::Sender<operator::Call>,
+    destination: watch::Receiver<Option<operator::Visible>>,
 }
 
 pub(crate) fn serve(
     state: StateDir,
     port: u16,
     mut eof: oneshot::Receiver<()>,
+    mut texts: mpsc::Receiver<operator::Call>,
 ) -> Result<(), &'static str> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -30,6 +33,20 @@ pub(crate) fn serve(
             tokio::select! {
                 biased;
                 _ = &mut eof => break Ok(()),
+                Some(call) = texts.recv() => {
+                    let mut targets = running.values().filter(|slot| {
+                        !*slot.stop.borrow() && slot.destination.borrow().as_ref()
+                            .is_some_and(|destination| call.matches(destination))
+                    });
+                    let target = targets.next().filter(|_| targets.next().is_none());
+                    if let Some(slot) = target {
+                        if let Err(error) = slot.delivery.try_send(call) {
+                            error.into_inner().respond(operator::Delivery::NotSent);
+                        }
+                    } else {
+                        call.respond(operator::Delivery::NotSent);
+                    }
+                }
                 Some(result)=workers.join_next(), if !workers.is_empty() => {
                     let Ok((bot,revision,stopped)): Result<(Bot,String,bool),_> = result else {
                         break Err(io::Error::other("channel worker failed"));
@@ -74,9 +91,15 @@ pub(crate) fn serve(
                             Err(_) => {terminal.insert(bot.key,revision); continue;}
                         };
                         let (stop,mut stopped)=watch::channel(false);
-                        running.insert(bot.key.clone(),Running{revision:revision.clone(),stop});
+                        let (delivery,inbox)=mpsc::channel(1);
+                        let (current,destination)=watch::channel(None);
+                        let (bound, expected) = (bot.clone(), revision.clone());
+                        let operator = operator::Worker::new(inbox, current, Arc::new(move || {
+                            bound.desired().ok().flatten().as_deref() == Some(expected.as_str())
+                        }));
+                        running.insert(bot.key.clone(),Running{revision:revision.clone(),stop,delivery,destination});
                         workers.spawn(async move {
-                            let _ = runner::run_locked(bot.state.clone(),lease,Endpoint::official(),Some(port),async {
+                            let _ = runner::run_locked(bot.state.clone(),lease,Endpoint::official(),Some(port),Some(operator),async {
                                 let _ = stopped.changed().await;
                             }).await;
                             (bot,revision,*stopped.borrow())

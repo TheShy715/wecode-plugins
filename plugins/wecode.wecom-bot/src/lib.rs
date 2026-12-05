@@ -5,6 +5,7 @@ pub mod management;
 mod manager;
 pub mod media;
 mod notifications;
+mod operator;
 pub mod reply;
 pub mod runner;
 mod setup;

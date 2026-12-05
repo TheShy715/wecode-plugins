@@ -33,6 +33,16 @@ impl Row {
                 .is_none_or(|id| crate::bridge::ordinary_task_reference(id).is_some())
     }
 }
+/// The exact current scope head; never manufacture an inbound event for local delivery.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct OperatorHead {
+    pub(crate) context: String,
+    pub(crate) event: String,
+    pub(crate) thread: String,
+    pub(crate) run: String,
+    pub(crate) fence: i64,
+}
+
 pub(crate) enum Admission {
     Original(Row),
     New(Row),
@@ -115,6 +125,42 @@ impl Ledger {
             "SELECT s.context,b.task FROM bot_scopes s JOIN bot_inbox b ON b.event=s.newest AND b.context=s.context AND b.scope=s.scope WHERE s.scope=?1 AND b.task IS NOT NULL",
             [scope], |r| Ok((r.get(0)?,r.get(1)?)),
         ).optional()?)
+    }
+
+    pub(crate) fn operator_head(&self, scope: &str) -> Result<Option<OperatorHead>> {
+        let conn = Connection::open_with_flags(
+            &self.0,
+            OpenFlags::SQLITE_OPEN_READ_ONLY
+                | OpenFlags::SQLITE_OPEN_NO_MUTEX
+                | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )?;
+        conn.busy_timeout(Duration::from_millis(30))?;
+        let row = conn
+            .query_row(
+                "SELECT s.context,b.event,b.task,s.fence FROM bot_scopes s JOIN bot_inbox b
+             ON b.event=s.newest AND b.scope=s.scope AND b.context=s.context
+             WHERE s.scope=?1 AND b.action='submit' AND b.task IS NOT NULL",
+                [scope],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get(3)?,
+                    ))
+                },
+            )
+            .optional()?;
+        Ok(row.and_then(|(context, event, task, fence)| {
+            let (thread, run) = crate::bridge::ordinary_task_reference(&task)?;
+            Some(OperatorHead {
+                context,
+                event,
+                thread: thread.into(),
+                run: run.into(),
+                fence,
+            })
+        }))
     }
 
     fn conn(&self) -> Result<Connection> {

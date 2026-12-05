@@ -1,0 +1,92 @@
+{
+  "completedUtc": "2026-12-05T01:22:47+00:00",
+  "platform": "macOS 26.7.3 arm64",
+  "scope": "W-260, installed explicit local text transport through the native conversation and its two separately bound actual author workers",
+  "candidate": "dev-de5e1d4846d84312",
+  "pluginVersion": "0.1.11 (local fixture, not a release)",
+  "sourceInputs": {
+    "wecodeMain": "e379a4b5a3090e53629bd43cdadcddb561d64284",
+    "authorBaseMain": "9199fd9691c2efda72fefb2edd9eab48320924b7",
+    "authorChangedProductInputs": 11,
+    "authorChangedProductInputMapSha256": "8bd1571f2932f96fd01b84f73bc2cd5d88a52a2d5d3e93fd12ab7e9c2ebd8819",
+    "fingerprint": "SHA-256 of the sorted manifest of locally changed author product files (paths relative to this plugin), captured from the unchanged author working inputs after the fixture build. Evidence, scripts, and documentation are not product inputs."
+  },
+  "install": {
+    "command": "cargo dev-install",
+    "isolatedHome": true,
+    "exit": 0,
+    "binarySha256": {
+      "wecode": "e4bff40aaf13cdf7c0d21b2f5448d33fbbf516f140ab956f54a1a75d22132cea",
+      "wecode-app": "9a8909d54b6738b1d388d1dc6a8c7362d79d0ec1f52f0e756f0fe92f3cadf335",
+      "wecode-tui": "8066c3481e247f50e2fe1061ff8041e442929f7b7c6cd8b52864528b958eb647",
+      "web/dist/index.html": "50222a35aa74b5cd9752514523a8e4bc204206af9045e6532a69d26fa0ccc89a"
+    },
+    "fixtureCommand": "cargo build --locked --offline --release --features fixture --bin wecode-wecom-bot"
+  },
+  "reproduce": "python3 -B tests/ordinary_operator_delivery.py --launcher <installed-wecode> --fixture-bin <fixture-binary>",
+  "observed": {
+    "app_sha256": "9a8909d54b6738b1d388d1dc6a8c7362d79d0ec1f52f0e756f0fe92f3cadf335",
+    "author_sha256": "6ca7bd0c24cb19df1b49962bbf2baef07b2ec2ea79b2d877336f3f1d43d018ad",
+    "installed_seal": "709b2bb860fd2fced96185e89f4eead2468112906fd493c567d3de41dafda64c",
+    "two_owner_bindings": true,
+    "private_native_input_outbound": 0,
+    "exact_confirmed": 2,
+    "explicit_rejected": 1,
+    "received_but_unconfirmed": 2,
+    "duplicate_or_wrong_scope_extra_sends": 0,
+    "cold_read_extra_model_requests": 0,
+    "original_model_requests": 4,
+    "bot_a_stopped_bot_b_passive_reply": true,
+    "real_wecom": false,
+    "real_model": false
+  },
+  "cases": [
+    "Two Bot owners bind the real native workspace via /plugins. A local follow-up in A is an ordinary model turn and emits no channel message.",
+    "The synthetic peers independently assert the exact original recipients, unchanged UTF-8 (including whitespace, accent, and emoji), the matching original wire request and ACK. The held original ACK does not complete early.",
+    "Wrong recipient scope, stale connection generation, same-operation replay, changed-text replay and cold read cause zero additional outbound frames.",
+    "Explicit upstream rejection is distinct from actual wire receipt without ACK, and Stop of one Bot while its ACK is pending records uncertainty without stopping the other Bot.",
+    "A closed and reopened native host rereads the original receipts; retained confirmed/unknown operations produce no new outbound message or model request."
+  ],
+  "sameCandidatePngSmoke": {
+    "exit": 0,
+    "reproduce": "python3 -B tests/ordinary_media.py --launcher <installed-wecode> --fixture-bin <fixture-binary>",
+    "observed": {
+      "host_app_sha256": "9a8909d54b6738b1d388d1dc6a8c7362d79d0ec1f52f0e756f0fe92f3cadf335",
+      "installed_fixture_package": "709b2bb860fd2fced96185e89f4eead2468112906fd493c567d3de41dafda64c",
+      "ordinary_tools": true,
+      "approved_original_sha256": "6c54d5b23a761aa92da26a45323650a806dee032e1670974e7d48bb0d3c2832a",
+      "model_requests": 1,
+      "image_dimensions": [
+        2,
+        1
+      ],
+      "observed_progress": [
+        "working",
+        "model",
+        "completed"
+      ],
+      "same_message": true,
+      "original_tui": true,
+      "file_export_bytes": 22,
+      "file_export_sha256": "b0f871a35dd4925f091804ed8c878a807c0e02cfcaca446300537208244f8099",
+      "wrong_sender_replies": 0,
+      "unsupported_file_downloads": 0,
+      "live_origin_approval_via_panel": true,
+      "live_origin_revocation_no_fetch": true,
+      "subscriptions": 1,
+      "extra_model_requests_on_replay": 0,
+      "real_wecom": false,
+      "real_model": false
+    }
+  },
+  "oldHostNegotiation": {
+    "candidate": "dev-6d717749ca1d44cb",
+    "exit": 1,
+    "message": "host does not support required contract: channel.operator-delivery.v1"
+  },
+  "boundaries": [
+    "The peers and models are local synthetic/fixed endpoints. No real WeCom, credential, account, model or payment is used.",
+    "No visible TUI/Web explicit-send action or ordinary remote/group delivery is claimed. The actual native private setup and session actions are exercised; only explicit delivery submission uses the local product HTTP route.",
+    "Confirmed is the channel accepting the original operation, not proof of recipient reading. Unknown is never automatically resent."
+  ]
+}

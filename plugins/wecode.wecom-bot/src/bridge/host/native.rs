@@ -75,6 +75,34 @@ impl OwnerChannel {
         })
     }
 
+    pub(in crate::bridge) fn owner_source(&self) -> &str {
+        &self.source
+    }
+
+    pub(in crate::bridge) async fn operator_destination(
+        &self,
+        host: &Host,
+        head: &crate::ledger::OperatorHead,
+        target: &str,
+        label: &str,
+    ) -> bool {
+        host.client
+            .post(format!(
+                "{}/api/channels/v1/operator-destination",
+                host.base
+            ))
+            .bearer_auth(self.token.as_str())
+            .timeout(std::time::Duration::from_millis(550))
+            .json(
+                &serde_json::json!({"source":self.source,"context":head.context,
+                "message":head.event,"workspaceBinding":self.workspace_binding,"target":target,
+                "label":label}),
+            )
+            .send()
+            .await
+            .is_ok_and(|response| response.status() == reqwest::StatusCode::NO_CONTENT)
+    }
+
     pub(super) async fn send(
         &self,
         host: &Host,

@@ -47,7 +47,7 @@ pub async fn run(
     shutdown: impl Future<Output = ()>,
 ) -> io::Result<()> {
     let lease = state.acquire_runner()?;
-    run_locked(state, lease, endpoint, host_port, shutdown).await
+    run_locked(state, lease, endpoint, host_port, None, shutdown).await
 }
 
 pub(crate) async fn run_locked(
@@ -55,6 +55,7 @@ pub(crate) async fn run_locked(
     _runner_lock: std::fs::File,
     endpoint: Endpoint,
     host_port: Option<u16>,
+    mut operator: Option<crate::operator::Worker>,
     shutdown: impl Future<Output = ()>,
 ) -> io::Result<()> {
     let mut settings = state.settings()?;
@@ -68,6 +69,10 @@ pub(crate) async fn run_locked(
         .filter(|port| *port != 0)
         .ok_or_else(|| io::Error::other("expected an approved local task host"))?;
     let binding = state.channel_binding(&settings)?;
+    if binding.is_none() {
+        // Restricted/A2A workers have no native owner scope to advertise.
+        operator = None;
+    }
     let allowed = Scope {
         bot: settings.bot_id.clone(),
         user: settings.private_user.clone(),
@@ -135,12 +140,30 @@ pub(crate) async fn run_locked(
     let mut control = JoinSet::new();
     let active_replies = Arc::new(Mutex::new(HashSet::new()));
     let mut refusals = JoinSet::new();
+    let mut deliveries = JoinSet::new();
+    let mut generation = 0;
+    let mut operator_tick = interval(Duration::from_secs(1));
     let mut check_stop = interval(Duration::from_millis(150));
     tokio::pin!(shutdown);
     let result = loop {
         tokio::select! {
             biased;
             _ = &mut shutdown => break Ok(()),
+            _ = operator_tick.tick(), if operator.is_some() && generation != 0 => {
+                if let Some(worker) = &mut operator {
+                    let name = state.read::<String>("name.json").ok().flatten()
+                        .unwrap_or_else(|| "未命名机器人".into());
+                    worker.refresh(&bridge, &format!("{name} · 已绑定本人私聊"), generation, &wire.0).await;
+                }
+            }
+            call = async { operator.as_mut().expect("operator branch is guarded").next().await }, if operator.is_some() => {
+                if let (Some(call), Some(worker)) = (call, &operator) {
+                    worker.dispatch(call, bridge.clone(), wire.0.clone(), allowed.user.clone(), &mut deliveries);
+                } else {
+                    operator = None;
+                }
+            }
+            _ = deliveries.join_next(), if !deliveries.is_empty() => {},
             _ = check_stop.tick() => {
                 notifications.reap();
                 match state.stop_requested(&id) {
@@ -159,6 +182,13 @@ pub(crate) async fn run_locked(
             event = events.recv() => {
                 match event {
                     Some(Event::Status(status)) => {
+                        generation = match status {
+                            Status::Online(connection) => connection,
+                            _ => 0,
+                        };
+                        if let Some(worker) = &mut operator {
+                            worker.invalidate();
+                        }
                         let (phase, ended) = match status {
                             Status::Connecting => (Phase::Connecting, false),
                             Status::Online(_) => (Phase::Online, false),
@@ -251,9 +281,14 @@ pub(crate) async fn run_locked(
             }
         }
     };
+    if let Some(worker) = &mut operator {
+        worker.invalidate();
+    }
     jobs.shutdown().await;
     control.shutdown().await;
     refusals.shutdown().await;
+    deliveries.shutdown().await;
+    drop(operator);
     drop(notifications);
     drop(wire);
     result.and_then(|()| state.report(&id, Phase::Offline))

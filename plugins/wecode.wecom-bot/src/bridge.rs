@@ -272,6 +272,25 @@ impl Bridge {
         self.host.native = Some(host::OwnerChannel::new(token, source, binding)?);
         Ok(self)
     }
+    pub(crate) fn operator_head(&self) -> Option<crate::ledger::OperatorHead> {
+        let scope = self.host.native.as_ref()?.owner_source();
+        self.db.operator_head(scope).ok().flatten()
+    }
+
+    pub(crate) async fn offer_operator_delivery(
+        &self,
+        head: &crate::ledger::OperatorHead,
+        target: &str,
+        label: &str,
+    ) -> bool {
+        let Some(native) = &self.host.native else {
+            return false;
+        };
+        native
+            .operator_destination(&self.host, head, target, label)
+            .await
+    }
+
     fn no_tools(&self, input: &Inbound) -> bool {
         self.host.allowed.is_empty() && !(input.group.is_none() && self.host.native.is_some())
     }
