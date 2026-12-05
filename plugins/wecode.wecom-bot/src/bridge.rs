@@ -43,6 +43,7 @@ pub(crate) enum WorkPhase {
     Working,
     Model,
     Tools,
+    LocalQuestion,
 }
 impl WorkPhase {
     pub(crate) fn label(self) -> &'static str {
@@ -50,6 +51,7 @@ impl WorkPhase {
             Self::Working => PROCESSING,
             Self::Model => "WeCode 正在等待模型回复…",
             Self::Tools => "WeCode 正在使用工具…",
+            Self::LocalQuestion => "需要你在本机 WeCode 的原会话回答问题，或发 /stop 停止任务。",
         }
     }
 }

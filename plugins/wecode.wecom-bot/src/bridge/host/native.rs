@@ -156,6 +156,7 @@ impl OwnerChannel {
         let response = host
             .client
             .post(format!("{}/api/channels/v1/{}", host.base, op.segment()))
+            .header("x-wecode-channel-questions", "local-v1")
             .bearer_auth(self.token.as_str())
             .json(&request)
             .send()
@@ -328,13 +329,23 @@ fn receipt(
             Some("working") => Some(WorkPhase::Working),
             Some("model") => Some(WorkPhase::Model),
             Some("tools") => Some(WorkPhase::Tools),
+            Some("local_question") => Some(WorkPhase::LocalQuestion),
             _ => None,
         }
     } else {
         None
     };
     let (state, text, exportable) = match r.status {
-        Status::Running => (State::Working, PROCESSING.into(), false),
+        Status::Running => (
+            State::Working,
+            if work_phase == Some(WorkPhase::LocalQuestion) {
+                WorkPhase::LocalQuestion.label()
+            } else {
+                PROCESSING
+            }
+            .into(),
+            false,
+        ),
         Status::Completed => match r.text.filter(|text| !text.trim().is_empty()) {
             Some(text) => (State::Completed, text, true),
             None => (
@@ -443,6 +454,7 @@ mod tests {
                     headers.insert(k.to_ascii_lowercase(), v.trim().to_owned());
                 }
                 assert_eq!(headers["authorization"], format!("Bearer {wanted_token}"));
+                assert_eq!(headers["x-wecode-channel-questions"], "local-v1");
                 let mut body = vec![0; headers["content-length"].parse::<usize>().unwrap()];
                 reader.read_exact(&mut body).unwrap();
                 let body: Value = serde_json::from_slice(&body).unwrap();
@@ -555,13 +567,21 @@ mod tests {
         for (phase, expected) in [
             (json!("tools"), Some(WorkPhase::Tools)),
             (json!("model"), Some(WorkPhase::Model)),
+            (json!("local_question"), Some(WorkPhase::LocalQuestion)),
             (json!("working"), Some(WorkPhase::Working)),
             (json!("private unexpected detail"), None),
             (json!({"operation":"read private file"}), None),
         ] {
             pending["phase"] = phase;
             let result = receipt(pending.clone(), &request, None).ok().unwrap();
-            assert_eq!(result.receipt.text, PROCESSING);
+            assert_eq!(
+                result.receipt.text,
+                if expected == Some(WorkPhase::LocalQuestion) {
+                    WorkPhase::LocalQuestion.label()
+                } else {
+                    PROCESSING
+                }
+            );
             assert_eq!(result.receipt.work_phase, expected);
             assert!(!result.receipt.exportable);
         }

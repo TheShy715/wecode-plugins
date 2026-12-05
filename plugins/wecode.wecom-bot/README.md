@@ -75,6 +75,8 @@ cargo build --locked --release --features fixture
 python3 -B tests/installed.py --fixture-bin target/release/wecode-wecom-bot --launcher /path/to/installed/wecode --dual
 ```
 
+如果本人私聊任务需要你做选择，支持提问的普通工具会话会在企微提示。打开 WeCode 的原会话，在标有「答复用于原渠道」的提问中选择或输入；这份答复可用于回复原企微聊天。仅在本机续问不会代答。也可在原企微聊天发 `/stop` 停止，不需要另建会话；高级受限模式不代答任何审批。
+
 ## 媒体边界
 
 - 已绑定工作区的本人私聊可在支持图片的模型上发送一张原始静态 PNG，可带文字。首次接收图片前，在本机 `/plugins` 的企微设置中选「已配对机器人：管理图片来源」，只允许已核实的 HTTPS 来源。可随时清除，下张图生效，不改工作区和工具权限。图片与文字进入同一个普通会话，不改派到 A2A。高级受限模式则沿用已有 Agent Card 能力检查。下载通过正常 TLS，固定在已验证的公网地址，不读取任意正文 URL、引用、重定向或隐藏内网地址。图片上限 512 KiB、任一边 2048 像素、总像素 1,048,576；畸形、动画、JPEG、任意上传文件都不会交给模型。

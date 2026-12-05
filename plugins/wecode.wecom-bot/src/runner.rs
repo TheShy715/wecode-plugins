@@ -658,10 +658,19 @@ async fn settle(
             reply = observed;
             // Real stage transitions only, on the original bubble. Budgeted
             // independently of polls: repeated reads and ACK loss never retry.
-            const STEPS: [&str; 4] = ["stream_open", "stream_1", "stream_2", "stream_3"];
+            // Reserve one transition for a genuine human wait even if ordinary
+            // model/tool phases already used their bounded progress allowance.
+            const STEPS: [&str; 5] = [
+                "stream_open",
+                "stream_1",
+                "stream_2",
+                "stream_3",
+                "stream_question",
+            ];
             if let (Some((index, shown)), Some(next)) = (phases, reply.work_phase)
                 && shown != next
                 && index + 1 < STEPS.len()
+                && (index + 2 < STEPS.len() || next == WorkPhase::LocalQuestion)
                 && bridge
                     .begin_phase_update(&reply, STEPS[index], STEPS[index + 1])
                     .ok()?
