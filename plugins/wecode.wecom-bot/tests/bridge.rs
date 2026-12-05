@@ -584,16 +584,26 @@ async fn retire_queued_generation_before_dispatch_but_preserve_durable_stop() {
     b.handle(&inbound("new", "/new")).await.unwrap();
     assert!(!b.begin_notification(&second, &r2).unwrap());
     p.log.lock().unwrap().working = true;
-    b.handle(&inbound("slow", "slow")).await.unwrap();
+    let original = b.handle(&inbound("slow", "slow")).await.unwrap();
     let stop = inbound("stop", "/stop");
     let ticket = b.prepare(&stop).unwrap();
     assert_eq!(
         b.handle_prepared_live(&stop, ticket, || false)
             .await
-            .unwrap()
-            .state,
-        State::Canceled
+            .unwrap_err(),
+        BridgeError::Denied
     );
+    assert_eq!(p.log.lock().unwrap().cancels, 0);
+    b.handle(&inbound("status", "/status")).await.unwrap();
+    assert_eq!(p.log.lock().unwrap().cancels, 0);
+    let current = Inbound {
+        generation: "next-generation".into(),
+        ..stop
+    };
+    let retried = b.handle(&current).await.unwrap();
+    assert_eq!(retried.task, original.task);
+    assert_eq!(retried.state, State::Canceled);
+    assert_eq!(b.handle(&current).await.unwrap().state, State::Canceled);
     assert_eq!(p.log.lock().unwrap().cancels, 1);
 }
 
