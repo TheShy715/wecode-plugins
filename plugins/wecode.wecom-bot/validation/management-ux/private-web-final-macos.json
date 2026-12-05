@@ -1,0 +1,97 @@
+{
+  "browser": "158.0.8127.108",
+  "ephemeralProfileRestarted": true,
+  "entry": "ordinary installed Web /plugins",
+  "accountAndNetwork": "loopback synthetic only",
+  "isolatedOpener": true,
+  "journeys": [
+    {
+      "mode": "cancel",
+      "managedRows": 0
+    }
+  ],
+  "sealedSelectionControls": {
+    "stale": [
+      {
+        "status": 409,
+        "echo": false
+      },
+      {
+        "status": 409,
+        "echo": false
+      }
+    ],
+    "malformed": {
+      "status": 422,
+      "echo": false
+    },
+    "oversized": {
+      "status": 413,
+      "echo": false
+    }
+  },
+  "applicationSecretOrTicketObserved": false,
+  "privateTicketsChecked": 2,
+  "privateCookiesOrStorage": 0,
+  "installedAppSHA256": "8f047702444631120b08b786b6ee9d180e0c609cbc27f8cee7f8c8a3ce78a212",
+  "fixtureAuthorSHA256": "affdb11b5da4d232eb7e87cadb09319c63f973459671a6907d0c14332cef8e63",
+  "fixturePackageSeal": "0d9fe1672d63add14d9806aa5e0cb20992db984a74d0be1245cd08461caa57c3",
+  "pairedOwners": 0,
+  "privateSettingsMode": null,
+  "upstreamSubscriptionAcks": 1,
+  "modelRequests": 0,
+  "applicationPostsToWeCom": 0,
+  "bootstrapFilesAfterClose": 0,
+  "hostLogOrDatabaseSecretOrTicketObserved": false,
+  "hostLogAndDatabaseFilesChecked": 14,
+  "disposablePersistentChrome": {
+    "cleanExitAndRestart": true,
+    "knownMarkersInASCIIScansOrUTF16Files": false,
+    "filesChecked": 204,
+    "savedLoginTables": 2,
+    "savedLoginRows": 0,
+    "profileDeletedAfterCheck": true
+  },
+  "optionalInstalledPackages": {
+    "absent": {
+      "readableList": true,
+      "localWebSetup": false,
+      "routeStatus": 404,
+      "launched": false
+    },
+    "unknown": {
+      "readableList": true,
+      "localWebSetup": false,
+      "routeStatus": 404,
+      "launched": false
+    },
+    "long": {
+      "readableList": true,
+      "localWebSetup": true,
+      "routeStatus": 204,
+      "launched": true,
+      "versionBytes": 3000,
+      "postBytes": 93,
+      "routeErrors": {
+        "wrong_type": {
+          "status": 422,
+          "echoedInput": false
+        },
+        "over_limit": {
+          "status": 413,
+          "echoedInput": false
+        }
+      }
+    }
+  },
+  "installedVersion": "dev-6d717749ca1d44cb",
+  "hostSource": "a4d767723d3887ed56534de20eb71d024d4046ab",
+  "authorSource": "905c3c08121dc0a6eb8f721ab1692c74d82529a0",
+  "platform": "Apple Silicon macOS, real installed WeCode and Chrome",
+  "scope": "Narrow final check. The complete QR/manual/close journey and earlier detailed error are in private-web-before-hardening-macos.json. The native fixture author connects only to synthetic local QR and WebSocket peers. This is not a production WeCom credential or model acceptance.",
+  "evidenceScreenshot": "web-after-cancel.png",
+  "screenshotSHA256": "1e45927bfd15b6f7c3074b5e8df06d1b7b8ae153c6a49b281dfde3a8f44bf996",
+  "browserPrivacyObservation": "Clean restart of this one disposable Chromium profile. No known synthetic literal in scanned raw ASCII/UTF-16 bytes, no saved login rows. This does not claim forensic erasure, general OS/other browsers or absence from RAM.",
+  "command": "python3 -B tests/secure_browser.py --compact-smoke --launcher <installed-wecode> --fixture-bin <fixture-author> --wecode-web <host-web> --out <output>",
+  "browserExternalRequests": 0
+}

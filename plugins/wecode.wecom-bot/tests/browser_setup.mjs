@@ -11,8 +11,11 @@ const {chromium,expect}=createRequire(join(web,'package.json'))('@playwright/tes
 const send=(message)=>writeSync(+pfifo,JSON.stringify(message)+'\n'); // anonymous synthetic-owner pipe, never a log
 const secret='synthetic-not-a-credential', pkg='wecode.wecom-bot';
 const path='/api/instances/local/plugin-management/'+pkg;
-const browser=await chromium.launch({channel:'chrome'});
-const ctx=await browser.newContext({viewport:{width:1024,height:768}});
+const smoke=initialCandidate==='final-smoke', profile=join(root,'isolated-chrome-profile');
+const size={viewport:{width:1024,height:768}};
+const ctx=smoke?await chromium.launchPersistentContext(profile,{channel:'chrome',...size})
+  :await (await chromium.launch({channel:'chrome'})).newContext(size);
+const browser=ctx.browser();
 let external=0,privatePages=0;
 const opens=[], confidential=new Set([secret]), publicData=[], responseChecks=[];
 await ctx.route('**/*',route=>{
@@ -42,6 +45,7 @@ ctx.on('response',r=>{
 });
 const page=await ctx.newPage();
 async function files(dir){return (await readdir(dir,{recursive:true})).filter(n=>/(^|\/)\.setup-[^/]+\.html$/.test(n)).map(n=>join(dir,n));}
+const modes=smoke?["cancel"]:["cancel","manual","qr","close"];
 let savedPrivateOrigin;
 try{
   await page.goto(host+'/?instance=local');
@@ -55,7 +59,7 @@ try{
   const initial=await page.evaluate(async p=>(await fetch(p,{headers:{'x-wecode-local-request':'1'}})).json(),path);
   assert.equal(initial.local_web_setup,true);assert.equal(initial.rows.length,0);
   const outcomes=[];
-  for(const mode of ['cancel','manual','qr','close']){
+  for(const mode of modes){
     if(mode==='qr')send({use:'fixture.scan'});
     await add.click();
     await expect(panel.getByText(/请在这台电脑上新打开/)).toBeVisible();await expect(add).toBeDisabled();
@@ -76,7 +80,16 @@ try{
       await tab.getByRole('button',{name:'手动填写'}).click();
       await tab.getByLabel('Bot ID').fill('uncommitted');
       await tab.getByLabel('Bot Secret').fill(secret);
-      if(mode==='cancel'){await tab.getByRole('button',{name:'取消',exact:true}).click();await expect(tab.getByRole('status')).toContainText('已取消');}
+      if(mode==='cancel'){
+        if(smoke){
+          // Submit a synthetic credential (not merely type it), stop on the local owner's
+          // pairing challenge and cancel without granting authority or writing a credential.
+          await tab.getByLabel('Bot ID').fill('fixture.bot');
+          await tab.getByRole('button',{name:'验证并配对'}).click();
+          await expect(tab.locator('code')).toBeVisible();
+        }
+        await tab.getByRole('button',{name:'取消',exact:true}).click();await expect(tab.getByRole('status')).toContainText('已取消');
+      }
       else {await tab.close();}
     }else{
       if(mode==='manual'){
@@ -106,6 +119,7 @@ try{
     await expect(panel.getByText(new RegExp('^'+expected+' 项'))).toBeVisible();
     outcomes.push({mode,managedRows:expected});
   }
+  if(smoke)await expect(panel.getByText(/本机设置已结束。请核对下方连接列表/)).toBeVisible();
   // A new HTTP actor cannot mistake an old visible seal or revision for the installed one.
   const controls=await page.evaluate(async ({path,identity,legacy})=>{
     const shown = legacy?identity:{sha256:identity.sha256,revision:identity.revision};
@@ -125,15 +139,26 @@ try{
   assert.equal((await files(join(root,'packages'))).length,0);
   const response=await ctx.request.get(savedPrivateOrigin,{failOnStatusCode:false,timeout:1200}).catch(()=>null);
   assert.equal(response,null);
-  if(shots) await panel.screenshot({path:join(shots,'web-bound-bot-list.png')});
-  assert.equal(external,0);assert.equal(privatePages,4);
+  if(shots) await panel.screenshot({path:join(shots,smoke?'web-after-cancel.png':'web-bound-bot-list.png')});
+  assert.equal(external,0);assert.equal(privatePages,modes.length);
   publicData.push(JSON.stringify(await ctx.storageState()),await page.evaluate(()=>JSON.stringify(sessionStorage)));
   await Promise.all(responseChecks);
-  assert.equal(confidential.size,9,'one synthetic credential plus four distinct bootstrap/tab pairs');
+  assert.equal(confidential.size,1+2*modes.length,'each private page must have distinct bootstrap and tab credentials');
   assert(!publicData.some(v=>[...confidential].some(value=>v.includes(value))),'private setup material in a public browser channel');
   send({observed:[...confidential]}); // Test values only, over the private test pipe for host-log verification.
-  assert.equal(opens.length,8); // 4 browser journeys + 4 non-dispatching negative controls
+  assert.equal(opens.length,modes.length+4); // browser journeys + four non-dispatching negative controls
   const keys=initialCandidate==='pre-hardening'?['package','revision','sha256','version']:['revision','sha256'];
   assert(opens.every(x=>JSON.stringify(Object.keys(x).sort())===JSON.stringify(keys)));
-  console.log(JSON.stringify({browser:browser.version(),entry:'ordinary installed Web /plugins',accountAndNetwork:'loopback synthetic only',isolatedOpener:true,journeys:outcomes,sealedSelectionControls:controls,applicationSecretOrTicketObserved:false,privateTicketsChecked:confidential.size-1,privateCookiesOrStorage:0,externalRequests:external}));
+  const version=browser.version();
+  let restarted=false;
+  if(smoke){
+    await ctx.close();
+    const reopened=await chromium.launchPersistentContext(profile,{channel:'chrome',...size});
+    try{
+      const after=JSON.stringify(await reopened.storageState())+JSON.stringify(reopened.pages().map(p=>p.url()));
+      assert(![...confidential].some(v=>after.includes(v)),'private material in restored browser state');
+      restarted=true;
+    }finally{await reopened.close();}
+  }
+  console.log(JSON.stringify({browser:version,ephemeralProfileRestarted:restarted,entry:'ordinary installed Web /plugins',accountAndNetwork:'loopback synthetic only',isolatedOpener:true,journeys:outcomes,sealedSelectionControls:controls,applicationSecretOrTicketObserved:false,privateTicketsChecked:confidential.size-1,privateCookiesOrStorage:0,externalRequests:external}));
 }finally{await browser.close();}
