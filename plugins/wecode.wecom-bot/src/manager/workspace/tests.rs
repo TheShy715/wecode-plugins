@@ -301,3 +301,129 @@ fn media_setting_is_a_private_existing_owner_edit_not_a_grant() {
     assert!(manager.save_owner_media(row, origin).is_err());
     assert!(bot.state.settings().unwrap().media_origins.is_empty());
 }
+
+#[test]
+fn exact_workspace_retry_preserves_the_grant_but_old_or_restricted_selection_cannot_write() {
+    use std::os::unix::fs::MetadataExt;
+    let temp = tempfile::tempdir().unwrap();
+    fs::set_permissions(temp.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let manager = Manager::new(StateDir::open(temp.path()).unwrap());
+    let a_settings = || settings("a", "owner-a");
+    let first = offer(temp.path(), "project-a", ONE);
+    let second = offer(temp.path(), "project-b", TWO);
+    let a = manager
+        .add_local(a_settings(), Permission::Paired(&first))
+        .unwrap();
+    let b = manager
+        .add_local(settings("b", "owner-b"), Permission::Paired(&second))
+        .unwrap();
+    let selection = |bot: &Bot| {
+        manager
+            .workspace_candidates()
+            .unwrap()
+            .into_iter()
+            .find(|row| row.bot.key == bot.key)
+            .unwrap()
+    };
+    let row = selection(&a);
+    let origins = vec!["https://media.example.test".to_owned()];
+    manager.save_origins(&row, origins.clone(), true).unwrap();
+    let owner_a = a.state.path().join(RECORD);
+    let owner_b = b.state.path().join(RECORD);
+    let png_witness = a.state.path().join("file-png-pairing.link");
+    let snapshot = |path: &Path| {
+        let info = fs::metadata(path).unwrap();
+        (info.dev(), info.ino(), fs::read(path).unwrap())
+    };
+    let a_original = snapshot(&owner_a);
+    let b_original = snapshot(&owner_b);
+    let witness = snapshot(&png_witness);
+    assert_eq!(a_original, witness);
+    let retry = offer(temp.path(), "project-a", TWO);
+    manager.apply_existing_project(&row, &retry).unwrap();
+    let receipt: Value = serde_json::from_slice(&fs::read(&retry.receipt).unwrap()).unwrap();
+    assert_eq!(
+        receipt,
+        json!({"source":source(&a_settings()),"existing":ONE})
+    );
+    assert_eq!(snapshot(&owner_a), a_original);
+    assert_eq!(snapshot(&png_witness), witness);
+    assert_eq!(snapshot(&owner_b), b_original);
+    let file_policy = a.state.input_file_policy(ONE).unwrap();
+    assert_eq!(file_policy.origins, origins);
+    assert!(file_policy.png);
+
+    let other = offer(temp.path(), "another-window", TWO);
+    manager.apply_existing_project(&row, &other).unwrap();
+    assert!(fs::read(&other.receipt).unwrap().is_empty());
+    assert_eq!(snapshot(&owner_a), a_original);
+
+    // Removing and adding the exact same verified owner can reuse the saved
+    // project and ticket, never the previously selected pairing.
+    manager
+        .call("unbind", Some(&row.connection_ref), None)
+        .unwrap();
+    let readded = manager
+        .add_local(a_settings(), Permission::Paired(&first))
+        .unwrap();
+    let new_row = selection(&readded);
+    assert_eq!(new_row.source, row.source);
+    assert_eq!(new_row.binding, row.binding);
+    assert_eq!(new_row.project, row.project);
+    assert_ne!(new_row.connection_ref, row.connection_ref);
+    let untouched = snapshot(&owner_a);
+    let refused = offer(temp.path(), "project-a", ONE);
+    assert!(manager.apply_existing_project(&row, &refused).is_err());
+    assert!(fs::read(&refused.receipt).unwrap().is_empty());
+    assert_eq!(snapshot(&owner_a), untouched);
+    assert_eq!(snapshot(&owner_b), b_original);
+    assert!(!a.state.input_file_policy(ONE).unwrap().png);
+
+    // An explicit policy change also invalidates a visible choice, even
+    // though the pairing itself and remembered project didn't change.
+    Permission::Restricted
+        .record(&a.state, &a_settings())
+        .unwrap();
+    assert_eq!(a.connection_ref().unwrap(), new_row.connection_ref);
+    let restricted = snapshot(&owner_a);
+    assert!(manager.apply_existing_project(&new_row, &refused).is_err());
+    assert!(fs::read(&refused.receipt).unwrap().is_empty());
+    assert_eq!(snapshot(&owner_a), restricted);
+    assert_eq!(snapshot(&owner_b), b_original);
+}
+
+#[test]
+fn legacy_workspace_is_readable_but_first_grant_needs_confirming_the_connection() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::set_permissions(temp.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let state = StateDir::open(temp.path()).unwrap();
+    state
+        .write("settings.json", &settings("legacy", "self"))
+        .unwrap();
+    let manager = Manager::new(state.clone());
+    let project = offer(temp.path(), "legacy-project", ONE);
+    let pending = manager.workspace_candidates().unwrap().pop().unwrap();
+    assert!(pending.binding.is_none());
+    assert!(
+        manager
+            .apply_existing_project(&pending, &project)
+            .unwrap_err()
+            .to_string()
+            .contains("确认现有连接")
+    );
+    assert!(fs::read(&project.receipt).unwrap().is_empty());
+    assert!(!state.path().join(RECORD).exists());
+    manager
+        .call("confirm_current", Some(&pending.connection_ref), None)
+        .unwrap();
+    assert!(manager.apply_existing_project(&pending, &project).is_err());
+    let current = manager.workspace_candidates().unwrap().pop().unwrap();
+    manager.apply_existing_project(&current, &project).unwrap();
+    assert_eq!(
+        state
+            .channel_binding(&state.settings().unwrap())
+            .unwrap()
+            .as_deref(),
+        Some(ONE)
+    );
+}

@@ -1,6 +1,6 @@
 //! Local pairing only. Store the host-issued ticket separately so older plugin
 //! versions still read their original settings. No management/chat command writes it.
-use super::{Bot, Manager};
+use super::{Bot, Manager, pairing};
 use crate::{
     bridge,
     config::{Settings, StateDir},
@@ -134,16 +134,19 @@ impl Offer {
         } else {
             None
         };
-        state.write(
-            RECORD,
-            &Saved::Owner(Project {
-                source: source.clone(),
-                binding: existing.clone().unwrap_or_else(|| self.ticket.clone()),
-                project: self.project.clone(),
-            }),
-        )?;
-        // Host publishes only after a successful exit and exact selection readmission.
-        // A failed setup can be finished with the same stored ticket from this folder.
+        if freshly_paired || existing.is_none() {
+            state.write(
+                RECORD,
+                &Saved::Owner(Project {
+                    source: source.clone(),
+                    binding: existing.clone().unwrap_or_else(|| self.ticket.clone()),
+                    project: self.project.clone(),
+                }),
+            )?;
+        }
+        // A same-pairing reoffer must leave the owner record (and the media
+        // witness pinned to it) intact. The host still rechecks the original
+        // ticket and canonical project, including after an interrupted setup.
         let mut file = OpenOptions::new()
             .write(true)
             .truncate(true)
@@ -219,42 +222,58 @@ impl StateDir {
 /// A local-only snapshot of the identity the operator actually saw.
 pub(super) struct Existing {
     pub(super) bot: Bot,
+    connection_ref: String,
     source: String,
     project: Option<PathBuf>,
     pub(super) binding: Option<String>,
 }
 
-impl Manager {
-    pub(super) fn workspace_candidates(&self) -> io::Result<Vec<Existing>> {
-        let mut eligible = Vec::new();
-        for bot in self.slots()? {
+impl Existing {
+    fn read(bot: &Bot) -> io::Result<Option<Self>> {
+        bot.pairing_view(|reference| {
             if !bot.state.configured()? {
-                continue;
+                return Ok(None);
             }
             let s = bot.state.settings()?;
-            // Legacy advanced configurations with an explicit tool list/group or
-            // other non-basic policy are not migrated. Ambiguous historical empty
-            // lists get an explicit choice; never widen them on upgrade or start.
-            if s.allowed_tools.is_empty() && s.allowed_group.is_none() {
-                let source = source(&s);
-                let (project, binding) = match bot.state.read::<Saved>(RECORD)? {
-                    Some(Saved::Owner(p)) if p.source == source && canonical_ticket(&p.binding) => {
-                        (Some(p.project), Some(p.binding))
-                    }
-                    // An unbound older configuration with media/other policy is not an
-                    // ordinary owner. Adding an origin must never promote it.
-                    None if s.media_origins.is_empty() && s.notify_completion => (None, None),
-                    _ => continue,
-                };
-                eligible.push(Existing {
-                    bot,
-                    source,
-                    project,
-                    binding,
-                });
+            // Never promote an explicitly limited setup to a normal local owner.
+            if !s.allowed_tools.is_empty() || s.allowed_group.is_some() {
+                return Ok(None);
             }
-        }
-        Ok(eligible)
+            let source = source(&s);
+            let (project, binding) = match bot.state.read::<Saved>(RECORD)? {
+                Some(Saved::Owner(p)) if p.source == source && canonical_ticket(&p.binding) => {
+                    (Some(p.project), Some(p.binding))
+                }
+                // Historical records without a project still need an explicit
+                // choice; an older advanced configuration must not be promoted.
+                None if s.media_origins.is_empty() && s.notify_completion => (None, None),
+                _ => return Ok(None),
+            };
+            Ok(Some(Self {
+                bot: bot.clone(),
+                connection_ref: reference.to_owned(),
+                source,
+                project,
+                binding,
+            }))
+        })
+    }
+
+    fn matches(&self, current: &Self) -> bool {
+        self.connection_ref == current.connection_ref
+            && self.source == current.source
+            && self.project == current.project
+            && self.binding == current.binding
+    }
+}
+
+impl Manager {
+    pub(super) fn workspace_candidates(&self) -> io::Result<Vec<Existing>> {
+        self.slots()?
+            .iter()
+            .map(Existing::read)
+            .filter_map(Result::transpose)
+            .collect()
     }
 
     pub(super) fn choose_existing_project(
@@ -287,17 +306,30 @@ impl Manager {
             .and_then(|n| n.checked_sub(1))
             .and_then(|i| bots.get(i))
             .ok_or_else(|| setup::error("请选择列表中的机器人。"))?;
+        self.apply_existing_project(chosen, offer)
+    }
+
+    fn apply_existing_project(&self, chosen: &Existing, offer: &Offer) -> io::Result<()> {
         let _catalogue = self.lock()?;
         let latest = self
-            .workspace_candidates()?
-            .into_iter()
-            .find(|row| row.bot.key == chosen.bot.key && row.source == chosen.source)
-            .ok_or_else(|| setup::error("机器人配置已变更，未绑定工作区。"))?;
+            .slots_for_target(Some(&chosen.bot.key))?
+            .iter()
+            .find(|bot| bot.key == chosen.bot.key)
+            .map(Existing::read)
+            .transpose()?
+            .flatten()
+            .filter(|latest| chosen.matches(latest))
+            .ok_or_else(|| setup::error("机器人配置已变化，请重新选择。未更改工作区。"))?;
         if let Some(path) = &latest.project
             && path != &offer.project
         {
             eprintln!("已保留这个机器人的工作区：{}", safe_display(path));
             return Ok(());
+        }
+        if pairing::key(&latest.connection_ref, false).is_none() {
+            return Err(setup::error(
+                "请先在这个机器人的详情中选择「确认现有连接」，再设置工作区。无需重新扫码。",
+            ));
         }
         let settings = latest.bot.state.settings()?;
         offer.bind(&latest.bot.state, &settings, false)

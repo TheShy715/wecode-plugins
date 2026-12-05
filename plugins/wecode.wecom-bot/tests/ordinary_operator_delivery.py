@@ -6,7 +6,6 @@ WeCom settings, recipients, external I/O, release or model is used.
 """
 import argparse
 import asyncio
-import hashlib
 import http.server
 import json
 import os
@@ -23,7 +22,7 @@ from installed import confirm_seeded_connections, management_input
 from installed import BOT, DUMMY, MEMBER, PKG, api, binary_setup, dumped, sha, write
 from native_panel import Tui, open_plugins
 from operator_delivery_peer import OperatorPeer
-from owner_workspace_ui import accepted, close_private_windows
+from owner_workspace_ui import accepted, bot_key, close_private_windows, confirm_workspace_selection
 
 
 class Model(http.server.BaseHTTPRequestHandler):
@@ -45,14 +44,6 @@ class Model(http.server.BaseHTTPRequestHandler):
         self.wfile.write(reply)
 
 
-def bot_key(bot):
-    h = hashlib.sha256()
-    for part in (b"bot", bot.encode()):
-        h.update(len(part).to_bytes(8, "big"))
-        h.update(part)
-    return "wb-bot-" + h.hexdigest()
-
-
 def seed(data, bot, recipient, port, name):
     slot = data / "bots" / bot_key(bot)
     slot.mkdir(mode=0o700)
@@ -64,6 +55,7 @@ def seed(data, bot, recipient, port, name):
 
 
 async def bind(tui, name):
+    await confirm_workspace_selection(tui, name)
     await tui.select("添加机器人")
     await tui.wait("4  已配对机器人")
     tui.text("4")
