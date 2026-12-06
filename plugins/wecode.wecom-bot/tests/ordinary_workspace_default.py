@@ -104,6 +104,22 @@ def catalog(root):
         )}
 
 
+def archive_evidence(root, directory, records):
+    if directory is None:
+        return
+    directory.mkdir(mode=0o700)
+    # Only these two stores from this new synthetic run. Never export a profile,
+    # ready token, private settings, or any author-side connection file.
+    task, = [db for db in root.rglob("tasks.sqlite") if db.is_file()]
+    packages = root / "packages" / ".wecode-managed-v1" / "catalog.sqlite"
+    expectations = {"tasks": task, "catalog": packages}
+    for name, source in expectations.items():
+        with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)) as before:
+            with closing(sqlite3.connect(directory / (name + ".sqlite"))) as after:
+                before.backup(after)
+    write(directory / "book.json", records)
+
+
 def witness(*paths):
     return [(p.stat().st_ino, sha(p)) for p in paths]
 
@@ -257,6 +273,7 @@ async def exercise(root, options):
         assert api(base, key(old_thread)) == old_book and api(base, key(sibling_thread)) == sibling_book
         assert witness(*owners, state / "settings.json", bslot / "settings.json") == originals
         assert [a.active, b.active] == sockets and [a.auths, b.auths] == [1, 1]
+        new_book = api(base, key(new_thread))
         final_calls = len(model.requests)
         assert final_calls == (8 if options.entry != "ai" else 12) and not model.errors
         # Close the actual owner, then reopen only to read original persisted records.
@@ -275,6 +292,12 @@ async def exercise(root, options):
             raise AssertionError("reopened App unavailable")
         assert api(base, key(old_thread)) == old_book and api(base, key(sibling_thread)) == sibling_book
         assert catalog(root) == committed and len(model.requests) == final_calls
+        archive_evidence(root, options.evidence, dict(
+            oldThread=old_thread, newThread=new_thread, siblingThread=sibling_thread,
+            old=old_book, new=new_book, sibling=sibling_book, requests=model.requests,
+            registered={scope: list(row) for scope, row in before.items()},
+            selected={scope: list(row) for scope, row in committed.items()},
+        ))
         return dict(entry=options.entry, appSha256=sha(app), fixtureAuthorSha256=sha(options.fixture_bin),
                     seal=seal, defaultChanges=1, unchangedSibling=True, liveConnectionGenerations=2,
                     unconfirmedAndCancelledUnchanged=True, staleAndNonlocalHeaderStatuses=[409,403],
@@ -301,6 +324,7 @@ if __name__ == "__main__":
     parser.add_argument("--fixture-bin", required=True, type=Path)
     parser.add_argument("--entry", choices=("tui", "web", "ai"), default="tui")
     parser.add_argument("--browser-deps")
+    parser.add_argument("--evidence", type=Path, help="new private directory for the two synthetic ledger snapshots")
     options = parser.parse_args()
     if options.entry == "web" and not options.browser_deps:
         parser.error("--entry web requires the installed Playwright module directory")
