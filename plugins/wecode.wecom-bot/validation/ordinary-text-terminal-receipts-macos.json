@@ -1,0 +1,171 @@
+{
+  "task": "W-255 / ordinary private text terminal delivery receipt",
+  "dateUtc": "2026-12-06",
+  "platform": {
+    "system": "macOS",
+    "version": "26.7.3",
+    "architecture": "arm64",
+    "hardware": "Apple M4 Pro",
+    "rust": "1.100.0",
+    "python": "3.15.2"
+  },
+  "host": {
+    "installedSource": "424ff8f373e563bc6d93fdc609bd0654baba6db3",
+    "standardInstall": "dev-b36640e384a646f5",
+    "launcherSha256": "c9a31db73dc47372d2d9263caa3c531bcb6c5beba1a9e0427e83247172ac23aa",
+    "appSha256": "1cc1682d33813c71424b39e2ad6361a09e6cc34ae91685c1009875f13d6ccc55",
+    "supervisorSha256": "54094d71208bc93b057d6a24604c733f98a36ee9f5273b6dc603c4b8a6626e39",
+    "webIndexSha256": "c98b58b50c574f6631bc616cddf0591e7a6ad523e788431e5393e46620f44ebf",
+    "sameExactHostForBoth": true,
+    "hostRebuiltForThisTest": false
+  },
+  "authorVersion": "0.1.12",
+  "method": [
+    "Use the normal installed WeCode and its managed install and native /plugins workspace selection; the two authors use separate disposable profiles and the fixture feature only to address the synthetic websocket.",
+    "Three distinct same-owner private text callbacks per author. Independently observe the actual 31-byte terminal frames and verified original host Input/ModelIntent/ModelDispatch/ModelResult. Send ACK 0, a matching explicit nonzero acknowledgement, or no ACK. The missing acknowledgement really retires the connection.",
+    "Read the real author SQLite delivery rows, then redeliver each original and read /status in the same bound thread after all three terminal cases. Both the original host records and author rows are unchanged. Normal Stop closes the isolated author, with no extra observed frame or model request."
+  ],
+  "baseline": {
+    "authorSource": "7f170059046e2ec9ff7ac158348bd42c5ea759d4",
+    "buildExit": 0,
+    "probeExit": 1,
+    "fixtureSha256": "d976b13c390d35602ea9b2827c64fc85492f974f1358896cd7601170e35ac324",
+    "stdoutSha256": "36bfe26a43f1a725904fa94b0ccfbe39dab6012fbc34c0283469ac1c16ecacc8",
+    "stderrSha256": "05bc3fe5b816dbd8a0d21752a202d1d07158e6ad13074e8626f5ccc9ee28d0e6",
+    "summarySha256": "70755386a8df1ea493f6e07b51bedc6f99d7a85f9b7f733455e4693e092696ff",
+    "observed": {
+      "scope": "ordinary native same-owner text replies with synthetic transport",
+      "host_app_sha256": "1cc1682d33813c71424b39e2ad6361a09e6cc34ae91685c1009875f13d6ccc55",
+      "launcher_sha256": "c9a31db73dc47372d2d9263caa3c531bcb6c5beba1a9e0427e83247172ac23aa",
+      "fixture_author_sha256": "d976b13c390d35602ea9b2827c64fc85492f974f1358896cd7601170e35ac324",
+      "package_seal": "3bddcd7029083aeade4e45f97dfee94e8d962a8e41a211e823f1f954e19b0650",
+      "cases": {
+        "confirmed": {
+          "wire_final_frames": 1,
+          "wire_utf8_bytes": 31,
+          "wire_sha256": "6102a7b4553f4bf96ee5bae9ff724ec1681cb02b52d2f8e80070c3d10694f5e5",
+          "peer_ack_code": 0,
+          "terminal_task": "completed",
+          "delivery_receipt": "confirmed",
+          "new_generation": 0,
+          "original_record_count_at_read": 12,
+          "original_model_result_sha256": "b5a9d757e10412f42cc4c383b497b2897b5c3031a79f7f107cca6942066ef4a0"
+        },
+        "rejected": {
+          "wire_final_frames": 1,
+          "wire_utf8_bytes": 31,
+          "wire_sha256": "ff6871592a2b441b291572c2c21aa1942b88d07e8e6ba103d6e738901389d4b9",
+          "peer_ack_code": 45009,
+          "terminal_task": "completed",
+          "delivery_receipt": "unknown",
+          "new_generation": 0,
+          "original_record_count_at_read": 23,
+          "original_model_result_sha256": "6a1ba5977340cb2a89146e3f8e8f1c0a23c86ac2c9941e063905b418d9a408d7"
+        },
+        "unconfirmed": {
+          "wire_final_frames": 1,
+          "wire_utf8_bytes": 31,
+          "wire_sha256": "3f5b96e845f12eae1eeb3f2c0c90afb6e3c6e20638a9fa70c4e7b52e6876b383",
+          "peer_ack_code": null,
+          "terminal_task": "completed",
+          "delivery_receipt": "unknown",
+          "new_generation": 1,
+          "original_record_count_at_read": 34,
+          "original_model_result_sha256": "befd2dfbe5492db4af9fdc06914d0c7ea5b31dc017b2b3f0d15bf2c4d93efea6"
+        }
+      },
+      "model_requests": 3,
+      "same_originals_after_readback": true,
+      "duplicate_delivery_frames": 0,
+      "proactive_messages": 0,
+      "real_wecom": false,
+      "real_model": false
+    }
+  },
+  "candidate": {
+    "authorSource": "9fc3b68c9152be8a712e0f0a0e1734db8ce3cfc8",
+    "buildExit": 0,
+    "probeExit": 0,
+    "fixtureSha256": "6e7ba96bb8f1b28d76117cdff0696a37566b9d72790203b1eef8a2af5b2ae149",
+    "stdoutSha256": "e1c0c158af467fa529eaf009fd83a6d47210e4487a10372937b3ae2a1482fc51",
+    "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "summarySha256": "f31c3863fb1cf93456f7461206616a3eaf4fa87c90d02de25581a134f7a85919",
+    "observed": {
+      "scope": "ordinary native same-owner text replies with synthetic transport",
+      "host_app_sha256": "1cc1682d33813c71424b39e2ad6361a09e6cc34ae91685c1009875f13d6ccc55",
+      "launcher_sha256": "c9a31db73dc47372d2d9263caa3c531bcb6c5beba1a9e0427e83247172ac23aa",
+      "fixture_author_sha256": "6e7ba96bb8f1b28d76117cdff0696a37566b9d72790203b1eef8a2af5b2ae149",
+      "package_seal": "eded16c73dfe8f2b0928d7be618cfcfd1f3306c577d9c68650010307b738bf5b",
+      "cases": {
+        "confirmed": {
+          "wire_final_frames": 1,
+          "wire_utf8_bytes": 31,
+          "wire_sha256": "6102a7b4553f4bf96ee5bae9ff724ec1681cb02b52d2f8e80070c3d10694f5e5",
+          "peer_ack_code": 0,
+          "terminal_task": "completed",
+          "delivery_receipt": "confirmed",
+          "new_generation": 0,
+          "original_record_count_at_read": 12,
+          "original_model_result_sha256": "9a9a75909350425e51a0506f6bc494f17c4a70c400cdcb4b46d888c49d5be2d6"
+        },
+        "rejected": {
+          "wire_final_frames": 1,
+          "wire_utf8_bytes": 31,
+          "wire_sha256": "ff6871592a2b441b291572c2c21aa1942b88d07e8e6ba103d6e738901389d4b9",
+          "peer_ack_code": 45009,
+          "terminal_task": "completed",
+          "delivery_receipt": "rejected",
+          "new_generation": 0,
+          "original_record_count_at_read": 23,
+          "original_model_result_sha256": "4d05fbb62e99c45afc7e766ed1f1fd3dd0e265a08f7fba9c818871d35ff25a28"
+        },
+        "unconfirmed": {
+          "wire_final_frames": 1,
+          "wire_utf8_bytes": 31,
+          "wire_sha256": "3f5b96e845f12eae1eeb3f2c0c90afb6e3c6e20638a9fa70c4e7b52e6876b383",
+          "peer_ack_code": null,
+          "terminal_task": "completed",
+          "delivery_receipt": "unknown",
+          "new_generation": 1,
+          "original_record_count_at_read": 34,
+          "original_model_result_sha256": "90a6c5c353da1af2ec641857f63344d375a4b9f3f934e8acd29d7d309a39e860"
+        }
+      },
+      "model_requests": 3,
+      "same_originals_after_readback": true,
+      "duplicate_delivery_frames": 0,
+      "proactive_messages": 0,
+      "real_wecom": false,
+      "real_model": false
+    }
+  },
+  "checkedTree": "70096b8656615ce8036bf286d53c9992d33c2455",
+  "baselineFailure": "The exact nonzero terminal acknowledgement was stored as unknown; all three arms and normal cleanup completed before the final assertion failed.",
+  "engineering": {
+    "lockedOfflineReleaseFixtureBuilds": [
+      0,
+      0
+    ],
+    "targetedExistingReceiptGuardTests": {
+      "passed": 3,
+      "exit": 0,
+      "logSha256": "3126b64daaeb456d622584289fb7597831f61e9921a623e0e06ed3b4c676ed78"
+    },
+    "strictClippy": {
+      "scope": "release lib and bin, fixture, no-deps, -D warnings",
+      "exit": 0,
+      "logSha256": "3420c016a3913fe5e529f9c926e92c87b5e0dc4c69fad9fd05e0cb476acf2e4b"
+    },
+    "formatAndDiffCheck": "passed",
+    "probeSha256": "402cd4c4318833d207440bf5e649b5b40d13ace84000ccdb16fe8c6d8b565f01"
+  },
+  "reproduce": [
+    "At the pinned author sources: cargo build --locked --offline --release --target aarch64-apple-darwin -j 1 --features fixture --bin wecode-wecom-bot.",
+    "From this author's plugin directory: python3 -B tests/ordinary_text_delivery.py --launcher <same standard WeCode launcher> --fixture-bin <exact fixture executable> --proof <new private directory>. For the original source, place a copy of that probe beside the original tests/ helpers.",
+    "The baseline must write the three-case summary, complete cleanup, and fail only at the final receipt expectation. Do not reinterpret a startup/probe failure as the product counterexample."
+  ],
+  "boundaries": [
+    "This changes only the durable transport receipt of an ordinary native text submission's final frame. It does not show the first delivery status in /status, alter the original result, claim a commercial user has received or read the message, or add a retry.",
+    "No late notification, media upload, body streaming, real account, real model, production package publish, or other-platform acceptance in this run."
+  ]
+}
