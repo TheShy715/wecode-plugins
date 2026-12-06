@@ -1,0 +1,245 @@
+{
+  "scope": "W-255 ordinary bound private chat, one original synthetic text callback; native local text observation is not externally publishable partial output",
+  "platform": {
+    "os": "macOS 26.7.3",
+    "architecture": "arm64",
+    "hardware": "Apple M4 Pro",
+    "machine": "Mac16,7",
+    "python": "3.15.2"
+  },
+  "host": {
+    "source": "0a1a62915ed071044a75997ea02952162b892621",
+    "installed": "dev-b73b82d10dcb4c47",
+    "sourceComparedTo": "37486928c884cffe53c43e20fc0e261829f2aa49",
+    "appSha256": "b20dccb14e20098fff159e13161c7d81b21f101efc57c9c93612479b66b581ca",
+    "launcherSha256": "ab19a0397a09519440f47146ca33c082710f95807b780909c67ec85d8928190f",
+    "tuiSha256": "456757fdd6fa4c22d29fcdd17682c916415023dcb28ba77a08cc2e395c6b95ee",
+    "supervisorSha256": "54094d71208bc93b057d6a24604c733f98a36ee9f5273b6dc603c4b8a6626e39",
+    "comparison": {
+      "crates/app/src/http/ag_ui/channel.rs": {
+        "installed": "c2bc38ac4f9b01d108989d3dd5ac7cf97d2419ed",
+        "comparedMain": "c2bc38ac4f9b01d108989d3dd5ac7cf97d2419ed"
+      },
+      "crates/app/src/http/ag_ui/channel/authority.rs": {
+        "installed": "1aff58584873e9a31a9684d593ddc562abf8ceb4",
+        "comparedMain": "1aff58584873e9a31a9684d593ddc562abf8ceb4"
+      },
+      "crates/app/src/http/ag_ui/channel/progress.rs": {
+        "installed": "074d8ba997c1eafd9bf99ae095fa5ea6f8f569b5",
+        "comparedMain": "074d8ba997c1eafd9bf99ae095fa5ea6f8f569b5"
+      },
+      "crates/app/src/http/ag_ui/model.rs": {
+        "installed": "e5b2e98962d857afaa3d6dbf31e8f2dd3c815aca",
+        "comparedMain": "9c4e4fcc98d9617f4431cbc28b4845cd47bfdb54"
+      },
+      "crates/app/src/http/ag_ui/run/live.rs": {
+        "installed": "7beaf7f00ef1bbf054c83a12b0c62335fb516c7f",
+        "comparedMain": "7beaf7f00ef1bbf054c83a12b0c62335fb516c7f"
+      },
+      "crates/app/src/http/ag_ui/tools/rounds.rs": {
+        "installed": "9d470e0d9aabe141151dd5a9f3b32a533409ccf3",
+        "comparedMain": "6405804b0f76e906c1820b25a4e6d2eb04272c67"
+      },
+      "crates/app/src/agent/default_loop.rs": {
+        "installed": "7ad48c7d359d46b4841de9b2b9da7ddc932c2cd1",
+        "comparedMain": "7ad48c7d359d46b4841de9b2b9da7ddc932c2cd1"
+      },
+      "crates/core/src/context/channel_history.rs": {
+        "installed": "e450440dfd587d69b1f768de827271fba018ba8c",
+        "comparedMain": "e450440dfd587d69b1f768de827271fba018ba8c"
+      }
+    }
+  },
+  "author": {
+    "source": "38fe93cd09ba66cecfd86a66096f9271df4b17d5",
+    "version": "0.1.12",
+    "fixtureFeature": true,
+    "sourceComparedTo": "01294acd0ecae8e6cddfb274bbbfe8db5ffb3046",
+    "fixtureSha256": "c82c9e5a71995cc1b9006f0ab0fd3a89ca070446602289c84df863a99b2455cd",
+    "managedSeal": "bcc98906ce9ed7daa796e974a02f7331f23e3eb62fe3c397d7fb267c77afa579",
+    "supportSourceArchiveSha256": "e051f53752438848e5d71683191d32c5915ab34ae484273e85aa787e409224cf",
+    "previousSameHostAndAuthorPair": "ordinary-file-notification-macos.json#baseline",
+    "comparison": {
+      "plugins/wecode.wecom-bot/src/bridge/host/native.rs": {
+        "installed": "5506b30b3764d5c5b1cc67e3ac7bd2c8ddcad077",
+        "comparedMain": "5506b30b3764d5c5b1cc67e3ac7bd2c8ddcad077"
+      },
+      "plugins/wecode.wecom-bot/src/reply.rs": {
+        "installed": "8a2b4997089c418b1ea672678db0534782908329",
+        "comparedMain": "8a2b4997089c418b1ea672678db0534782908329"
+      },
+      "plugins/wecode.wecom-bot/src/runner.rs": {
+        "installed": "3843d24f51ee6e6ba4efe1530a99bdce9af13641",
+        "comparedMain": "8334206a5498e403981d147858dba34d07e065c0"
+      }
+    }
+  },
+  "method": [
+    "Reuse existing normal cargo dev-install and a previously tested fixture author with the matching public package and fixture helper source; create a temporary isolated profile and new loopback-only fake account.",
+    "Bind the operator workspace in the actual native TUI /plugins and start the locally managed author via the normal command surface. The initial standard legacy fixture shape enables the private project selection; no notification is attempted.",
+    "Fixed OpenAI Chat Completions HTTP SSE: emit one pre-tool text observation, execute native read on generated local data, then emit two distinct final-answer fragments with gated finish.",
+    "Only the independent local operator reads the documented tools-mode event snapshot. The author does not consume that stream, its private reasoning, the argument, or the read result.",
+    "Hold the second response even after both final fragments are visible locally until a real model-phase update reaches the same original synthetic callback, then reread the still-incomplete local run. Release terminal only after that checkpoint.",
+    "Compare the single final frame byte for byte, the exact original callback and stream ID, and read back the owner run rows and original read receipt. Stop the one authorized synthetic bot and close its isolated host."
+  ],
+  "reproduce": {
+    "archiveSupportCommand": "git archive 38fe93cd09ba66cecfd86a66096f9271df4b17d5 plugins/wecode.wecom-bot/package plugins/wecode.wecom-bot/tests",
+    "probe": "tests/ordinary_text_visibility.py",
+    "run": "Copy the probe into the extracted plugins/wecode.wecom-bot/tests next to its matching helpers. Run python3 -B <extracted>/plugins/wecode.wecom-bot/tests/ordinary_text_visibility.py --launcher <frozen installed wecode> --fixture-bin <matching local fixture-feature executable> --proof <new empty evidence path>. Never substitute the production author executable: the existing fixture routes only to the controlled loopback.",
+    "scriptSha256": "7f6c53f094bd8b5cd34342154da84dba4aaf5254997b9370eaf6b6ba380d560f"
+  },
+  "authoritativeReadback": {
+    "recordCount": 23,
+    "withinExactOwnerRun": true,
+    "modelIntent": 2,
+    "modelDispatch": 2,
+    "modelResult": 2,
+    "ordinaryReadDispatch": 1,
+    "ordinaryReadResult": 1,
+    "originalChannelInput": 1,
+    "note": "HTTP read of the real task records; not a hash of the physical SQLite database."
+  },
+  "report": {
+    "installedSeal": "bcc98906ce9ed7daa796e974a02f7331f23e3eb62fe3c397d7fb267c77afa579",
+    "appSha256": "b20dccb14e20098fff159e13161c7d81b21f101efc57c9c93612479b66b581ca",
+    "launcherSha256": "ab19a0397a09519440f47146ca33c082710f95807b780909c67ec85d8928190f",
+    "authorFixtureSha256": "c82c9e5a71995cc1b9006f0ab0fd3a89ca070446602289c84df863a99b2455cd",
+    "fixedModelRequests": [
+      {
+        "ordinal": 1,
+        "requestedStream": true,
+        "offeredOrdinaryRead": true
+      },
+      {
+        "ordinal": 2,
+        "requestedStream": true,
+        "offeredOrdinaryRead": true,
+        "sawRealReadResult": true
+      }
+    ],
+    "beforeTerminal": [
+      {
+        "stage": "intermediate",
+        "finishedModelResponses": [],
+        "localTextDeltas": [
+          [
+            "合成工具轮尚未结束。"
+          ]
+        ],
+        "localRunComplete": false,
+        "localSseSha256": "ec5380bb32dc19fdc5093f9a909faec92449b7e1c70d1d6e78ce4851cd1b87fd",
+        "peerFrames": [
+          {
+            "finish": false,
+            "content": "WeCode 正在处理…"
+          }
+        ]
+      },
+      {
+        "stage": "final-prefix",
+        "finishedModelResponses": [
+          1
+        ],
+        "localTextDeltas": [
+          [
+            "合成工具轮尚未结束。"
+          ],
+          [
+            "已读取合成原件，"
+          ]
+        ],
+        "localRunComplete": false,
+        "localSseSha256": "a6d5d10d8f2c03e6fdf3c3591636f7800eee0485d43a08c48b46066cc7596698",
+        "peerFrames": [
+          {
+            "finish": false,
+            "content": "WeCode 正在处理…"
+          }
+        ]
+      },
+      {
+        "stage": "final-both-unsettled",
+        "finishedModelResponses": [
+          1
+        ],
+        "localTextDeltas": [
+          [
+            "合成工具轮尚未结束。"
+          ],
+          [
+            "已读取合成原件，",
+            "本轮已核对一行。"
+          ]
+        ],
+        "localRunComplete": false,
+        "localSseSha256": "b19352511f7306cb57c38086b3091a3812e38e18e677564ba267b68077f1f952",
+        "peerFrames": [
+          {
+            "finish": false,
+            "content": "WeCode 正在处理…"
+          },
+          {
+            "finish": false,
+            "content": "WeCode 正在等待模型回复…"
+          }
+        ]
+      }
+    ],
+    "afterTerminal": {
+      "localSseSha256": "8781eba351d666b052ba7b1cb11392950362e3655e9c8944d43c81098a70432c",
+      "localSseComplete": true,
+      "finalBodySha256": "d7502ccf4dd839ea72df068adf0af73c498a085c4a44bca3557012b69111f6e5",
+      "bodyBytes": 48,
+      "wireFinalCount": 1,
+      "frames": 3
+    },
+    "peerSubscriptions": 1,
+    "callbackCount": 1,
+    "sameCallbackAndStream": true,
+    "intermediateReasoningArgsOrToolOutputOnWire": false,
+    "modelResultCount": 2,
+    "managedOriginalInputs": 1,
+    "ordinaryReadWithMatchedDispatchAndResult": 1,
+    "packageStopped": true,
+    "realWeCom": false,
+    "realModel": false,
+    "proactiveMessages": 0
+  },
+  "rawEvidenceSha256": {
+    "intermediate.sse": "ec5380bb32dc19fdc5093f9a909faec92449b7e1c70d1d6e78ce4851cd1b87fd",
+    "final-prefix.sse": "a6d5d10d8f2c03e6fdf3c3591636f7800eee0485d43a08c48b46066cc7596698",
+    "final-both-unsettled.sse": "b19352511f7306cb57c38086b3091a3812e38e18e677564ba267b68077f1f952",
+    "final.sse": "8781eba351d666b052ba7b1cb11392950362e3655e9c8944d43c81098a70432c",
+    "local-owned-facts.json": "b46a2aeb223e3545d75e17acb24c80e8ea206a2c43c68131b088480db9376ff0",
+    "peer-frames.json": "d44488a3cce40d0d4879da4cb10cf2817053b4aae7af2ae823e2cca395d4efce",
+    "summary.json": "81a1b352327ad6b2a65f214b5697c774fc882be15a872a280fb54fc1197758c4"
+  },
+  "formalExit": 0,
+  "formalStdoutSha256": "e91fb42d4486a54871e056bb2d477aee49520fc53ed8f9ab90c9f05735a3fef9",
+  "priorHarnessAttempts": [
+    {
+      "exit": 1,
+      "modelRequests": 0,
+      "scope": "Rejected during private project setup: the initial synthetic config opted out of notification and was not the normal old basic pairing shape. Restored the existing fixture shape, did not weaken the product rule.",
+      "stderrSha256": "0896b1b4ec3d7614e7ca06e2bd1b3ba3fbaa4ea2ff4c02269688a17dde342096"
+    },
+    {
+      "exit": 1,
+      "modelRequests": 2,
+      "scope": "All product-level local/peer assertions passed; probe incorrectly expected ToolResult rather than the ordinary native PluginResult record. This run did not finish the proof audit.",
+      "stderrSha256": "c1a92bfdf94ee178482f59b68876963cc66c1314740bf9cf33299f9b779d4944",
+      "finalSseSha256": "1e9fdbb293e142398a32c66d92292ca676bfec78b2770b82752799587e3f4d23"
+    },
+    {
+      "exit": 0,
+      "modelRequests": 2,
+      "scope": "Short-gate control. It saw only processing before the final; not the stronger live phase discriminator.",
+      "stdoutSha256": "8d0bd4ee5de4232df38494354a7ddf7770d2b6e55b9438e7ce1b328f0db95c17"
+    }
+  ],
+  "limits": [
+    "This is one engineering discriminator on the pinned older product pair. Newer-source comparison is not newer-binary acceptance.",
+    "No author or host production code changes, no genuine public body streaming claimed; a local content delta may still be superseded, become a tool round, or fail before final display.",
+    "No 120-second notification, real WeCom, real model, cross-generation retry, delivery-time revocation, group, or commercial test. An acknowledged synthetic callback is not a commercial delivery receipt."
+  ]
+}
