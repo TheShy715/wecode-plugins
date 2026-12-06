@@ -7,10 +7,12 @@
 <div id="choose"><button id="scan" class="primary" type="button">扫码添加</button><button id="manual" type="button">手动填写</button></div>
 <section id="fields" hidden><label>Bot ID<input id="id" autocomplete="off" spellcheck="false" maxlength="256"></label><label>Bot Secret<input type="password" id="secret" autocomplete="new-password" spellcheck="false" maxlength="4096"></label><button id="submit" type="button" class="primary">验证并配对</button><button id="back" type="button">返回</button></section>
 <img id="qr" alt="请使用手机企业微信扫描此二维码" hidden><code id="code" hidden></code>
-<footer><button id="cancel" type="button">取消</button></footer></main>
+<footer><button id="finish" class="primary" type="button" hidden>保存新凭据</button><button id="cancel" type="button">取消</button></footer></main>
 <script>
 (()=>{'use strict';
 let token='__TOKEN__', active=true, timer=0, writing=false, editing=false;
+const selected=__SELECTED__;
+let connection='',wasReady=false;
 const el=k=>document.getElementById(k);
 async function step(op,fields={}) {
  const r=await fetch('/step',{method:'POST',mode:'same-origin',cache:'no-store',redirect:'error',referrerPolicy:'same-origin',credentials:'omit',
@@ -23,23 +25,34 @@ const labels={choose:'扫码创建或连接已有机器人，也可以手动填�
  failed:'没有确认保存成功。请返回 WeCode 核对连接列表。',cancelled:'已取消。可关闭此页返回 WeCode。',closed:'设置页已关闭或过期。请返回 WeCode 核对列表。'};
 function draw(s){const p=s.phase;
  if(!Object.hasOwn(labels,p))throw Error();
+ if(selected && typeof s.selectedConnection==='string')connection=s.selectedConnection;
  const choose=p==='choose'||p==='retry';
- el('status').textContent=labels[p];
- el('choose').hidden=!choose||editing;el('fields').hidden=!choose||!editing;
+ const forSelected={choose:'只能重绑所选机器人。请扫描或填写同一个机器人的凭据，再由原授权本人确认。',
+  ready:'已确认是原机器人和原授权本人。只有选择「保存新凭据」才会替换旧凭据。',
+  retry:'未能验证原机器人及原授权本人。若扫码返回另一机器人，请手动填写原机器人的凭据。',
+  done:'已保存同一机器人的新凭据。可返回连接详情启动；旧权限和历史不变。'};
+ if(selected)document.querySelector('h1').textContent=connection?'重新绑定 · '+connection:'重新绑定机器人';
+ el('status').textContent=(selected&&forSelected[p])||labels[p];
+ el('choose').hidden=!choose||editing||selected&&!connection;el('fields').hidden=!choose||!editing;
+ el('finish').hidden=!selected||p!=='ready';
+ if(selected&&p==='ready'&&!wasReady)el('finish').focus();
+ wasReady=p==='ready';
  el('qr').hidden=p!=='scan';if(p==='scan'){const src='data:image/png;base64,'+s.image;if(el('qr').src!==src)el('qr').src=src;}else el('qr').removeAttribute('src');
  el('code').hidden=p!=='pair';el('code').textContent=p==='pair'?s.code:'';
  if(['done','cancelled','failed','closed'].includes(p)){active=false;clearTimeout(timer);token='';el('cancel').hidden=true;el('id').value=el('secret').value='';}
 }
 async function act(op,fields={}){if(!active||writing)return;writing=true;clearTimeout(timer);
- try{let v=await step(op,fields);draw(v);if(v.phase==='ready'){draw(await step('finish'));}}
+ try{let v=await step(op,fields);draw(v);if(!selected&&v.phase==='ready'){draw(await step('finish'));}}
  catch{draw({phase:'closed'});}finally{writing=false;if(active&&!editing)timer=setTimeout(()=>act('state'),650);}}
 el('scan').onclick=()=>act('scan');
 el('manual').onclick=()=>{if(writing)return;editing=true;clearTimeout(timer);draw({phase:'choose'});el('id').focus();};
 el('back').onclick=()=>{editing=false;el('id').value=el('secret').value='';draw({phase:'choose'});};
 el('submit').onclick=()=>{const id=el('id').value.trim(),secret=el('secret').value;if(!id||!secret){el(!id?'id':'secret').focus();return;}editing=false;el('id').value=el('secret').value='';act('manual',{id,secret});};
+el('finish').onclick=()=>act('finish');
 el('cancel').onclick=()=>act('cancel');
 window.addEventListener('pagehide',()=>{if(active){fetch('/step',{method:'POST',mode:'same-origin',credentials:'omit',keepalive:true,referrerPolicy:'same-origin',headers:{'content-type':'application/json','x-wecode-setup':token},body:'{"op":"cancel"}'}).catch(()=>{});}el('id').value=el('secret').value='';token='';active=false;});
 // Do not carry the one-use bootstrap form POST forward as a restorable page entry.
-history.replaceState(null,'','/');draw({phase:'choose'});
+history.replaceState(null,'','/');
+if(selected){el('scan').textContent='扫码验证';draw({phase:'choose'});act('state');}else draw({phase:'choose'});
 })();
 </script></html>

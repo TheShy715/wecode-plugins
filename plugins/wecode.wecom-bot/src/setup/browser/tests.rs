@@ -16,7 +16,8 @@ async fn quit_or_expiry_cannot_commit_or_reuse_a_private_session() {
             },
             drive(
                 rx,
-                |_| unreachable!(),
+                None,
+                |_| -> io::Result<()> { unreachable!() },
                 |_, _, _| panic!("no owner proof"),
                 Endpoint::official(),
                 Duration::from_millis(10),
@@ -34,7 +35,7 @@ async fn bootstrap_redeems_once_and_only_the_private_tab_can_read_state() {
     let (tx, mut rx) = mpsc::channel(4);
     let dir = tempdir().unwrap();
     let slab = dir.path().join("copy"); // solely this test's synthetic file, not logs or browser history
-    let page = transport::Page::open(tx, |path| {
+    let page = transport::Page::open(tx, false, |path| {
         std::fs::copy(path, &slab)?;
         Ok(())
     })

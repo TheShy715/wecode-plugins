@@ -252,11 +252,33 @@ impl Default for Timing {
 pub fn spawn(endpoint: Endpoint, bot_id: String, secret: String) -> (Wire, mpsc::Receiver<Event>) {
     launch(endpoint, bot_id, secret, Timing::default())
 }
+
 fn launch(
     endpoint: Endpoint,
     bot_id: String,
     secret: String,
     timing: Timing,
+) -> (Wire, mpsc::Receiver<Event>) {
+    launch_with_reservation(endpoint, bot_id, secret, timing, ())
+}
+
+/// Keep an author-side reservation until its actual wire is gone, even if
+/// the caller closes a setup page while its temporary connection is live.
+pub(crate) fn spawn_guarded(
+    endpoint: Endpoint,
+    bot_id: String,
+    secret: String,
+    reservation: impl Send + 'static,
+) -> (Wire, mpsc::Receiver<Event>) {
+    launch_with_reservation(endpoint, bot_id, secret, Timing::default(), reservation)
+}
+
+fn launch_with_reservation(
+    endpoint: Endpoint,
+    bot_id: String,
+    secret: String,
+    timing: Timing,
+    reservation: impl Send + 'static,
 ) -> (Wire, mpsc::Receiver<Event>) {
     let (tx, mut commands) = mpsc::channel(QUEUE);
     let (stop, mut cancelled) = watch::channel(false);
@@ -278,6 +300,7 @@ fn launch(
             state = run(endpoint, &bot_id, &secret, &mut commands, &events, &current, timing) => state,
         };
         current.store(0, Ordering::Release);
+        drop(reservation); // the connection future has dropped its socket
         drop(commands); // queued, not yet written intents are not unknown
         let _ = events.try_send(Event::Status(state));
     });

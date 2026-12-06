@@ -59,6 +59,7 @@ struct Local {
     boot: Mutex<Option<(Zeroizing<String>, tempfile::NamedTempFile)>>,
     tab: Zeroizing<String>,
     input: mpsc::Sender<(Input, Reply)>,
+    selected: bool,
 }
 pub(super) struct Page {
     stop: oneshot::Sender<()>,
@@ -67,6 +68,7 @@ pub(super) struct Page {
 impl Page {
     pub(super) async fn open(
         input: mpsc::Sender<(Input, Reply)>,
+        selected: bool,
         open: impl FnOnce(&Path) -> io::Result<()>,
     ) -> io::Result<Self> {
         let socket = TcpListener::bind(("127.0.0.1", 0)).await?;
@@ -89,6 +91,7 @@ impl Page {
             boot: Mutex::new(Some((boot, file))),
             tab: nonce()?,
             input,
+            selected,
         });
         let (stop, mut quit) = oneshot::channel();
         let server = tokio::spawn(async move {
@@ -186,7 +189,12 @@ async fn handle(
         return Ok(reply(
             StatusCode::OK,
             "text/html; charset=utf-8",
-            include_str!("private.html").replace("__TOKEN__", local.tab.as_str()),
+            include_str!("private.html")
+                .replace("__TOKEN__", local.tab.as_str())
+                .replace(
+                    "__SELECTED__",
+                    if local.selected { "true" } else { "false" },
+                ),
         ));
     }
     let Ok(op) = serde_json::from_slice::<Input>(&raw) else {

@@ -178,7 +178,7 @@ fn owner(frame: &Value, bot: &str, generation: u64, command: &str) -> Option<Str
 }
 
 async fn pair(endpoint: Endpoint, id: &str, secret: &str) -> io::Result<String> {
-    pair_display(endpoint, id, secret, |code| {
+    pair_display(endpoint, id, secret, (), |code| {
         eprintln!("正在等待本人配对。请用你自己的企业微信账号私聊机器人，发送下面的一次性命令；收到后会自动返回。Ctrl+C 取消。不要发送到群里或分享截图。\n{code}");
     }).await
 }
@@ -187,6 +187,7 @@ async fn pair_display(
     endpoint: Endpoint,
     id: &str,
     secret: &str,
+    reservation: impl Send + 'static,
     ready: impl FnMut(&str),
 ) -> io::Result<String> {
     let mut nonce = Zeroizing::new([0_u8; 16]);
@@ -198,6 +199,7 @@ async fn pair_display(
         secret,
         &command,
         Duration::from_secs(180),
+        reservation,
         ready,
     )
     .await
@@ -209,9 +211,10 @@ async fn pair_with(
     secret: &str,
     command: &str,
     deadline: Duration,
+    reservation: impl Send + 'static,
     mut ready: impl FnMut(&str),
 ) -> io::Result<String> {
-    let (wire, mut events) = wire::spawn(endpoint, id.into(), secret.into());
+    let (wire, mut events) = wire::spawn_guarded(endpoint, id.into(), secret.into(), reservation);
     let result = tokio::time::timeout(deadline, async {
         let mut prompted = false;
         while let Some(event) = events.recv().await {
@@ -343,6 +346,7 @@ mod tests {
             "secret",
             "/pair fixture",
             Duration::from_secs(2),
+            (),
             |_| {},
         )
         .await

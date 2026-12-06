@@ -41,7 +41,19 @@ pub fn run() -> Result<(), String> {
                     .ok_or_else(|| io::Error::other("invalid workspace selection"))
                     .and_then(|target| manager.write_workspace_selection(target))
             } else if *op == "--wecode-local-web-setup" {
-                manager.setup_browser()
+                match (
+                    std::env::var("WECODE_SELECTED_SETUP_ACTION"),
+                    std::env::var("WECODE_SELECTED_SETUP_ROW"),
+                    std::env::var_os("WECODE_SELECTED_SETUP_READY"),
+                ) {
+                    (Ok(action), Ok(row), Some(_)) => manager.setup_selected_browser(&action, &row),
+                    (
+                        Err(std::env::VarError::NotPresent),
+                        Err(std::env::VarError::NotPresent),
+                        None,
+                    ) => manager.setup_browser(),
+                    _ => Err(crate::setup::error("本机选中对象不完整，未打开私密设置。")),
+                }
             } else {
                 manager.setup()
             })
@@ -143,8 +155,10 @@ fn outcome(state: &StateDir, request: &Value) -> Value {
             return invalid_action();
         }
         let manager = Manager::new(state.clone());
-        let view = if std::env::var("WECODE_CHANNEL_WORKSPACE_VIEW").as_deref() == Ok("1") {
-            manager.panel_with_workspace()
+        let workspace = std::env::var("WECODE_CHANNEL_WORKSPACE_VIEW").as_deref() == Ok("1");
+        let selected = std::env::var("WECODE_SELECTED_SETUP_VIEW").as_deref() == Ok("1");
+        let view = if workspace || selected {
+            manager.panel_mode(workspace, selected)
         } else {
             manager.panel()
         };

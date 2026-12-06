@@ -208,6 +208,7 @@ class Synthetic:
         self.bot=bot
         self.clients=set();self.active=None;self.auths=0;self.posts={};self.chunks=bytearray();self.notices=[]
         self.error=None;self.last_ack=None;self.reject_auth=False;self.rejected=0
+        self.expected_secret=DUMMY
     async def send(self,w,obj,opcode=1):
         b=(dumped(obj).encode() if opcode==1 else obj);n=len(b)
         assert n<=1048576
@@ -231,7 +232,7 @@ class Synthetic:
                 assert op==1
                 d=json.loads(raw);cmd=d["cmd"];rid=d["headers"]["req_id"];reply={"headers":{"req_id":rid},"errcode":0}
                 if cmd=="aibot_subscribe":
-                    assert d["body"]=={"bot_id":self.bot,"secret":DUMMY}
+                    assert d["body"]=={"bot_id":self.bot,"secret":self.expected_secret}
                     if self.reject_auth:
                         reply["errcode"]=40001; self.rejected+=1
                     else:

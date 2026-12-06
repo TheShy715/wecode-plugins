@@ -11,6 +11,7 @@
     { "id": "start", "label": "启动" },
     { "id": "stop", "label": "停止" },
     { "id": "rename", "label": "重命名", "field": { "key": "name", "label": "新名称" } },
-    { "id": "unbind", "label": "解绑", "confirm": "解绑会移除本机保存的机器人凭据，历史会话保留。确定解绑吗？" }
+    { "id": "unbind", "label": "解绑", "confirm": "解绑会移除本机保存的机器人凭据，历史会话保留。确定解绑吗？" },
+    { "id": "replace_credentials", "label": "重新绑定", "confirm": "在这台电脑的私密设置中核对同一机器人和原授权本人。不会先解绑或移除历史。" }
   ]
 }

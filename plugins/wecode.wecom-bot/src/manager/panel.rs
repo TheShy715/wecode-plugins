@@ -9,11 +9,11 @@ pub(super) fn unavailable(key: &str, name: &str) -> Value {
 }
 
 impl Bot {
-    pub(super) fn panel_row(&self, workspace: bool) -> io::Result<Value> {
-        self.pairing_view(|reference| self.panel_row_for(reference, workspace))
+    pub(super) fn panel_row(&self, workspace: bool, selected: bool) -> io::Result<Value> {
+        self.pairing_view(|reference| self.panel_row_for(reference, workspace, selected))
     }
 
-    fn panel_row_for(&self, reference: &str, workspace: bool) -> io::Result<Value> {
+    fn panel_row_for(&self, reference: &str, workspace: bool, selected: bool) -> io::Result<Value> {
         let status = self.status()?;
         let configured = status["configured"] == true;
         let running = status["running"] == true;
@@ -40,6 +40,10 @@ impl Bot {
         } else {
             &["start", "rename", "unbind"]
         };
+        let mut actions = actions.to_vec();
+        if selected && confirmed && configured && !running && !wanted {
+            actions.push("replace_credentials");
+        }
         let sessions: Vec<_> = status["sessions"]
             .as_array()
             .into_iter()

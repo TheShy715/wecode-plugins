@@ -25,6 +25,14 @@ type Pair = (String, Zeroizing<String>, String);
 type Response = oneshot::Sender<Value>;
 type Scan = Pin<Box<dyn Future<Output = io::Result<(String, Zeroizing<String>)>>>>;
 type Operation<'a> = Pin<Box<dyn Future<Output = io::Result<Pair>> + 'a>>;
+
+/// The owner is checked here, never put into a page response.
+#[derive(Clone, Copy)]
+pub(crate) struct Selected<'a> {
+    pub(crate) label: &'a str,
+    pub(crate) owner: &'a str,
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase", deny_unknown_fields)]
 enum Input {
@@ -38,9 +46,10 @@ enum Input {
     Cancel,
 }
 
-pub(crate) async fn enroll(
+pub(crate) async fn enroll<Reservation: Send + 'static>(
     _state: &StateDir,
-    check: impl Fn(&str) -> io::Result<()>,
+    selected: Option<Selected<'_>>,
+    check: impl Fn(&str) -> io::Result<Reservation>,
     save: impl FnOnce(String, Zeroizing<String>, String) -> io::Result<()>,
 ) -> io::Result<()> {
     #[cfg(feature = "fixture")]
@@ -67,13 +76,14 @@ pub(crate) async fn enroll(
     let peer = Endpoint::official();
     let (input, rx) = mpsc::channel(8);
     #[cfg(not(feature = "fixture"))]
-    let page = transport::Page::open(input, transport::open_browser).await?;
+    let page = transport::Page::open(input, selected.is_some(), transport::open_browser).await?;
     // The installed fixture uses an isolated Chromium; the harness opens the exact same
     // private bootstrap file. Never launch a personal browser or a commercial connection.
     #[cfg(feature = "fixture")]
-    let page = transport::Page::open(input, |_| Ok(())).await?;
+    let page = transport::Page::open(input, selected.is_some(), |_| Ok(())).await?;
     let result = drive(
         rx,
+        selected,
         check,
         save,
         peer,
@@ -101,9 +111,10 @@ pub(crate) async fn enroll(
 
 // Only the still-open private tab commits after the verified owner proof. A late upstream
 // answer, background poll or closing tab alone can never install a connection.
-async fn drive(
+async fn drive<Reservation: Send + 'static>(
     mut input: mpsc::Receiver<(Input, Response)>,
-    check: impl Fn(&str) -> io::Result<()>,
+    selected: Option<Selected<'_>>,
+    check: impl Fn(&str) -> io::Result<Reservation>,
     save: impl FnOnce(String, Zeroizing<String>, String) -> io::Result<()>,
     endpoint: Endpoint,
     lifetime: Duration,
@@ -119,7 +130,11 @@ async fn drive(
             request=input.recv()=>{
                 let Some((op,response))=request else{return Err(error("设置已关闭。"));};
                 match op {
-                    Input::State=>{let _=response.send(progress.borrow().clone());}
+                    Input::State=>{
+                        let mut view = progress.borrow().clone();
+                        if let Some(row)=selected { view["selectedConnection"]=json!(row.label); }
+                        let _=response.send(view);
+                    }
                     Input::Cancel=>{let _=response.send(json!({"phase":"cancelled"}));return Err(error("已取消设置。"));}
                     Input::Finish if paired.is_some()=>{
                         let (id,secret,owner)=paired.take().unwrap();
@@ -134,8 +149,11 @@ async fn drive(
                         job=Some(Box::pin(async move{
                             let (id,secret)=if let Input::Manual{id,secret}=op{ (id,secret) }else{scan(p.clone()).await?};
                             if !Settings::valid_id(&id)||!crate::bridge::valid_id(&id)||!Settings::valid_secret(&secret){return Err(error("凭据格式无效。"));}
-                            check(&id)?;
-                            let owner=pair_display(ep,&id,&secret,|code| {p.send_replace(json!({"phase":"pair","code":code}));}).await?;
+                            let reservation = check(&id)?;
+                            let owner=pair_display(ep,&id,&secret,reservation,|code| {p.send_replace(json!({"phase":"pair","code":code}));}).await?;
+                            if selected.is_some_and(|row| row.owner != owner.as_str()) {
+                                return Err(error("必须由原授权本人确认。旧设置不变。"));
+                            }
                             Ok((id,secret,owner))
                         }));
                         progress.send_replace(json!({"phase":"waiting"}));

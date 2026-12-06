@@ -77,7 +77,9 @@
 
 在原窗口再次确认同一工作区，不会清除已经允许的文件来源；从其他工作区打开设置也不会搬动已绑定的工作区。[两个机器人、两个窗口的实装对照](validation/workspace-confirmation-macos.json)
 
-已配对的普通本人连接，可在支持可选工作区合同的 WeCode「连接详情」选择「更换新会话工作区」。确认后只采用当前 App 的项目供**新会话**使用；无需扫码、不会开新任务或重启机器人，原会话仍用其已保存工作区。也可在普通本地会话请 WeCode 对指定连接发起这个操作，然后按提示核对并确认。旧宿主和受限连接继续原设置流程。[已安装双机器人 TUI、Web 和固定响应 AI First 对照](validation/ordinary-workspace-default-macos.json)。
+已配对的普通本人连接，可在支持可选工作区合同的 WeCode「连接详情」选择「更换新会话工作区」。确认后只采用当前 App 的项目供**新会话**使用；无需扫码、不会开新任务或重启机器人，原会话仍用其已保存工作区。也可在普通本地会话请 WeCode 对指定连接发起这个操作，然后按提示核对并确认。旧宿主和受限连接继续原设置流程。 [已安装双机器人 TUI、Web 和固定响应 AI First 对照](validation/ordinary-workspace-default-macos.json)。
+
+支持所选私密动作的本机 WeCode 可以从已停止机器人的详情选择「重新绑定」。在现有私密页验证**同一个机器人和原授权本人**，再明确保存凭据。扫码返回另一机器人时不会替换旧连接；可手填原机器人的凭据。失败或取消不解绑，不影响其他机器人；保存只换凭据，不改工作区、已有授权和原会话。本机普通聊天可以发起这一明确操作并查询状态，仍由本人在私密页完成，不能在聊天里填写身份、配对码或密钥。无可用本机桌面时，原私密终端添绑仍可用，所选连接的直接重绑目前需要桌面。 [双 Bot 普通 Web、TUI 与 AI First 实装及回读](https://github.com/TheShy715/wecode/blob/main/experiments/plugins/plugin-first/wecom-bot/ordinary-selected-rebind-macos.json)使用封存的合成作者和回环固定对端，不是商业企微。复跑用本目录的 `tests/ordinary_selected_rebind.py`，参数 `--entry web|tui|ai`、普通已装 `--launcher`、由同一源码的 `cargo build --release --locked --features fixture` 生成的 `--fixture-bin`，以及 Playwright 所在的 WeCode `--browser-deps` 目录。每次使用新的合成配置；不要传真实账号或日常 profile。
 
 双机器人独立 WebSocket 和固定模型复跑（使用隔离的已安装宿主，只有合成身份和回环对端）：
 
