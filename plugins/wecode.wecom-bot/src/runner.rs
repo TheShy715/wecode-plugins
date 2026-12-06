@@ -873,8 +873,14 @@ async fn settle(
     } else {
         visible_answer(&reply.text)
     };
-    let confirmed = target.stream(&id, &text, true).await.is_ok();
-    let _ = bridge.finish_delivery(&reply, confirmed);
+    let delivery = target.stream(&id, &text, true).await;
+    let confirmed = delivery.is_ok();
+    if media_sha.is_none() && reply.is_ordinary_final_submission() {
+        // Keep a matching explicit refusal distinct from an unconfirmed write.
+        let _ = bridge.finish_wire_delivery(&reply, "final", delivery);
+    } else {
+        let _ = bridge.finish_delivery(&reply, confirmed);
+    }
     // Native file results use the original media identity and a fresh local
     // grant after an ACKed deadline close. Direct image intake is unchanged.
     (watch

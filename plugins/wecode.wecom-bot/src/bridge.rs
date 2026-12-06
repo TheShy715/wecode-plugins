@@ -1037,6 +1037,15 @@ impl Reply {
     pub fn export_bytes(&self) -> Option<&[u8]> {
         self.exportable.then_some(self.text.as_bytes())
     }
+    pub(super) fn is_ordinary_final_submission(&self) -> bool {
+        self.phase() == "final"
+            && self
+                .task
+                .as_deref()
+                .and_then(ordinary_task_reference)
+                .is_some()
+    }
+
     fn phase(&self) -> &'static str {
         if self.kind != Action::Submit {
             "control"
