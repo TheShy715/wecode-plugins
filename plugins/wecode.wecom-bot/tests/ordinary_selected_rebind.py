@@ -1,4 +1,4 @@
-"""Installed desktop rebind of one stopped connection, with two real local sockets.
+"""Installed private rebind of one stopped connection, with two real local sockets.
 
 Only fixture-feature binaries and an empty private HOME are used. The documented
 ordinary pairing endpoint is emulated on loopback. No real model, QR or account.
@@ -13,6 +13,7 @@ from pathlib import Path
 import re
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import threading
 
@@ -108,6 +109,9 @@ async def exercise(root, opts):
     home.mkdir(mode=0o700)
     env = {k: v for k, v in os.environ.items() if k in {"PATH", "LANG", "TMPDIR", "LC_ALL"}}
     env.update(HOME=str(home), TERM="xterm-256color", PYTHONDONTWRITEBYTECODE="1")
+    if opts.entry in ("terminal","terminal-stale","terminal-positive","compat"):
+        # It is the same isolated foreground PTY; this only selects its SSH presentation.
+        env["SSH_TTY"] = "fixture-foreground-pty"
     kit = json.loads(subprocess.check_output([opts.launcher, "plugin-kit"], env=env))
     launcher = Path(kit["app"]).parent / "wecode"
     model = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FixedModel)
@@ -171,6 +175,34 @@ async def exercise(root, opts):
         peer_settings=witness(b_path, bslot/"desired.json", bslot/"owner-project.json")
         registry=catalog(root)
         assert len(registry)==2
+
+        if opts.entry == "compat":
+            await action(A_LABEL,"停止")
+            await a.wait(lambda:not a.clients,"old private action appears after A actually stopped")
+            identity,row=view(A_LABEL)
+            [selected] = [x for x in row["actions"] if x["id"]==ACTION]
+            assert selected["local_setup"] is True and selected.get("terminal_setup") is not True
+            frozen=witness(a_path,b_path,bslot/"desired.json",bslot/"owner-project.json")
+            await tui.select(A_LABEL,key="Tab")
+            await tui.select(LABEL)
+            await tui.wait("核对同一机器人")
+            tui.keys("Escape")
+            await a.wait(lambda: LABEL in (pane := tui.screen()) and "核对同一机器人" not in pane,
+                         "normal Escape cancelled that exact private confirmation")
+            assert witness(a_path,b_path,bslot/"desired.json",bslot/"owner-project.json")==frozen
+            assert view(A_LABEL)[0]==identity and view(A_LABEL)[1]["key"]==row["key"]
+            assert a.auths==1 and not a.clients and b.auths==1 and b.active is b_socket
+            assert not list((root/"packages").rglob(".setup-*.html"))
+            assert not model.calls and not a.notices and not b.notices and not a.error and not b.error
+            await close_windows(windows)
+            assert await stop_owner(launcher,profile,env,base)
+            await b.wait(lambda:not b.clients,"other Bot closes only on explicit ordinary App Stop")
+            return dict(entry=opts.entry,appSha256=sha(app),launcherSha256=sha(launcher),
+                        authorSha256=sha(opts.fixture_bin),seal=seal,
+                        bothInitiallyOnline=True,stillShowsDesktopPrivateAction=True,
+                        noTerminalOffer=True,step="normal selected confirmation then cancel before opening",
+                        oldCredentialBytesAndScopePreserved=True,otherLiveSocketUnchanged=True,
+                        fixedModelRequests=len(model.calls),proactiveFrames=len(a.notices)+len(b.notices))
 
         async def original(peer, key, message):
             await peer.emit(key, message)
@@ -317,14 +349,162 @@ async def exercise(root, opts):
             return {"entry":entry,"attempt":mode,"proofCompleted":"pair" in progression,
                     "temporarySubscriptions":a.auths-start_auth,"result":value}
 
-        # The small legitimate mismatch controls use the same normal Web detail.
+        async def terminal(mode, expect_bytes, secret=NEW):
+            identity, row = view(A_LABEL)
+            starts, calls, rejected = a.auths, len(model.calls), a.rejected
+            explicit_stale_save = False
+            assert any(x.get("terminal_setup") and x["id"] == ACTION for x in row["actions"])
+            if mode == "negative-no-tty":
+                target = dumped({"sha256": identity["sha256"], "target": {"row": row["key"], "action": ACTION}})
+                cmd = [launcher,"plugins","setup",PKG + "@" + identity["version"],
+                       "--profile",profile,"--expected-revision",identity["revision"],"--selected-setup",target]
+                hidden = await asyncio.to_thread(subprocess.run,[str(x) for x in cmd],env=env,
+                                                 stdin=subprocess.DEVNULL,capture_output=True,text=True,timeout=10)
+                assert hidden.returncode != 0 and "交互终端" in hidden.stderr
+                assert a_path.read_bytes() == expect_bytes and a.auths == starts
+                return {"entry":"terminal","attempt":mode,"refused":True,"temporarySubscriptions":0}
+            a.expected_secret = secret
+            a.reject_auth = mode == "rejected-secret"
+            async def pane_contains(text):
+                def visible():
+                    pane = tui.screen()
+                    assert all(x not in pane for x in (DUMMY,NEW,STALE)), "private terminal input was echoed"
+                    return pane if text in pane else None
+                await a.wait(lambda:bool(visible()), "synthetic private terminal stage")
+                return visible()
+
+            await tui.select(A_LABEL,key="Tab")
+            await tui.select(LABEL)
+            await tui.wait("核对同一机器人")
+            tui.keys("Enter")
+            await pane_contains("输入新 Secret")
+            stage = None
+            if mode == "stale":
+                [stage] = list((root/"packages"/".wecode-managed-v1").glob("staging-*/.selected-ready-*"))
+            import termios
+            pane_tty = tui.mux("display-message","-p","-t","fixture:0.0","#{pane_tty}").strip()
+            fd = os.open(pane_tty,os.O_RDONLY | os.O_NOCTTY | os.O_NONBLOCK)
+            try:
+                assert not termios.tcgetattr(fd)[3] & termios.ECHO
+            finally:
+                os.close(fd)
+            assert a_path.read_bytes() == expect_bytes and a.auths == starts
+            assert not list((root/"packages").rglob(".setup-*.html"))
+            if mode == "cancel-input":
+                tui.keys("C-c")
+            else:
+                tui.text(secret)
+                if mode == "rejected-secret":
+                    await a.wait(lambda:a.rejected == rejected + 1, "real fixture refused probe login")
+                else:
+                    pane = await pane_contains("/pair ")
+                    [proof] = re.findall(r"/pair [a-f0-9]{32}",pane)
+                    assert a.auths == starts + 1
+                    assert a_path.read_bytes() == expect_bytes
+                    await a.emit("tty-pair-"+str(a.auths),proof,
+                                 sender="synthetic-other-owner" if mode == "wrong-owner" else MEMBER)
+                    await a.wait(lambda:not a.clients, "terminal proof socket closed before Save")
+                    if mode != "wrong-owner":
+                        await pane_contains("本人核对通过")
+                        assert a_path.read_bytes() == expect_bytes and view(A_LABEL)[1]["key"] == row["key"]
+                        only_a()
+                        if mode == "stale":
+                            cmd=[app,"plugin-instances","save",root/"selection.db",identity["revision"],
+                                 root/"selection.json","--store",root/"packages"]
+                            changed=await asyncio.to_thread(subprocess.run,[str(v) for v in cmd],env=env,
+                                                           capture_output=True,text=True,timeout=10)
+                            assert changed.returncode == 0
+                            with sqlite3.connect((root/"selection.db").as_uri()+"?mode=ro",uri=True) as db:
+                                rev,=db.execute("SELECT revision FROM plugin_requested WHERE instance='local'").fetchone()
+                            assert rev == identity["revision"] + 1
+                            # Submit only if the verified-old terminal still owns the pane;
+                            # its rev may already have been invalidated by the live check.
+                            explicit_stale_save = "本人核对通过" in tui.screen()
+                            if explicit_stale_save:
+                                tui.text("1")
+                        elif mode == "save":
+                            tui.text("1")
+                        else:
+                            tui.keys("C-c")
+            try:
+                if mode == "save":
+                    await pane_contains("添加机器人")
+                elif mode == "stale":
+                    assert stage is not None
+                    await a.wait(lambda: not stage.parent.exists(),
+                                 "the exact private child's staging was reaped after stale selection")
+                    # The regular picker may intentionally hide all old rows after
+                    # a new selection revision. Do not require one old label back.
+                    assert a_path.read_bytes() == expect_bytes
+                    only_a(current_panel=False)
+                    pane = tui.screen()
+                    assert all(x not in pane for x in (DUMMY,NEW,STALE)), "private terminal input was echoed"
+                    flags = {"oldPrompt": "本人核对通过" in pane,
+                             "oldAction": LABEL in pane,
+                             "addRow": "添加机器人" in pane,
+                             "unverifiedState": "暂时无法核对当前状态" in pane,
+                             "unknownCompletion": "还不能确认操作结果" in pane}
+                    print(dumped({"staleReaped":True,"originalBytesPreserved":True,"paneFlagsAfterReap":flags}),
+                          file=sys.stderr,flush=True)
+                    await close_panel_for_chat()
+                    await open_plugins(tui)
+                    await tui.select(A_LABEL,key="Tab")
+                    await tui.wait(LABEL)
+                    now, nowrow = view(A_LABEL)
+                    assert now["revision"] == identity["revision"] + 1 and nowrow["key"] == row["key"]
+                    assert a_path.read_bytes() == expect_bytes
+                    only_a()
+                else:
+                    await pane_contains(LABEL)
+                    tui.keys("Escape")
+                    await pane_contains("添加机器人")
+            finally:
+                a.reject_auth = False
+            assert not a.clients and not list((root/"packages").rglob(".setup-*.html"))
+            assert len(model.calls) == calls
+            if mode != "save":
+                assert a_path.read_bytes() == expect_bytes
+                if mode != "stale":
+                    assert view(A_LABEL)[1]["key"] == row["key"]
+            only_a(current_panel=mode!="stale")
+            fact = {"entry":"terminal","attempt":mode,"temporarySubscriptions":a.auths-starts,
+                    "refusedSubscriptions":a.rejected-rejected,"ttyEchoChecked":True}
+            if mode == "stale":
+                fact.update(sentSaveBeforeOldPromptClosed=explicit_stale_save,
+                            privateChildStageReaped=True, recoveredByNormalKeys=True,
+                            reopenedSelectionRevision=identity["revision"] + 1)
+            return fact
+
+        if opts.entry == "terminal-stale":
+            attempt = await terminal("stale",original_a,STALE)
+            original_books()
+            assert a_path.read_bytes() == original_a and len(model.calls) == 4 and not model.errors
+            assert not a.notices and not b.notices and not a.error and not b.error
+            await close_windows(windows)
+            assert await stop_owner(launcher,profile,env,base)
+            await b.wait(lambda:not b.clients,"B closes only after explicit App Stop")
+            return dict(entry=opts.entry,appSha256=sha(app),launcherSha256=sha(launcher),
+                        authorSha256=sha(opts.fixture_bin),seal=seal,attempt=attempt,
+                        selectedBytesUnchanged=True,originalBooksUnchanged=True,
+                        otherLiveSocketUnchanged=True,fixedModelRequests=len(model.calls),
+                        additionalRequestsFromSetup=0,proactiveFrames=len(a.notices)+len(b.notices))
+
+        # The small legitimate mismatch controls use the same normal detail.
         outcomes=[]
         if opts.entry=="web":
             for mode in ("ordinary-add","wrong-bot","wrong-owner","cancel-challenge","cancel"):
                 outcomes.append(await browser("web",mode,original_a))
                 original_books()
                 assert view(A_LABEL)[1]["key"]==original_generation
-        outcomes.append(await browser(opts.entry,"save",original_a))
+        if opts.entry == "terminal":
+            for mode in ("negative-no-tty","cancel-input","rejected-secret","wrong-owner","cancel-save"):
+                outcomes.append(await terminal(mode,original_a))
+                original_books()
+            outcomes.append(await terminal("save",original_a))
+        elif opts.entry == "terminal-positive":
+            outcomes.append(await terminal("save",original_a))
+        else:
+            outcomes.append(await browser(opts.entry,"save",original_a))
         original_books()
         chosen=json.loads(a_path.read_bytes())
         expected=json.loads(original_a)
@@ -356,8 +536,11 @@ async def exercise(root, opts):
         if opts.entry=="web":
             new_revision+=1
             outcomes.append(await browser("web","stale",after_bytes,STALE))
+        elif opts.entry=="terminal":
+            new_revision+=1
+            outcomes.append(await terminal("stale",after_bytes,STALE))
         assert tasks(a_thread)==a_after and tasks(b_thread)==old_b
-        only_a(current_panel=opts.entry!="web")
+        only_a(current_panel=opts.entry not in ("web","terminal"))
         calls=len(model.calls)
         assert calls==(12 if opts.entry=="ai" else 6) and not model.errors and not a.error and not b.error
         assert not a.notices and not b.notices and model.qr_requests==0
@@ -425,10 +608,12 @@ if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--launcher",type=Path,required=True)
     parser.add_argument("--fixture-bin",type=Path,required=True)
-    parser.add_argument("--browser-deps",required=True)
+    parser.add_argument("--browser-deps")
     parser.add_argument("--evidence",type=Path,help="new private directory for copied synthetic task/catalogue books")
-    parser.add_argument("--entry",choices=("tui","web","ai"),default="web")
+    parser.add_argument("--entry",choices=("tui","web","ai","terminal","terminal-stale","terminal-positive","compat"),default="web")
     args=parser.parse_args()
+    if args.entry in ("tui","web","ai") and args.browser_deps is None:
+        parser.error("--browser-deps is required for desktop arms")
     args.launcher=args.launcher.resolve(strict=True)
     args.fixture_bin=args.fixture_bin.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="wecode-w259-rebind-") as folder:

@@ -17,6 +17,8 @@ pub(super) struct Rebind {
     bot_id: String,
     pub(super) owner: String,
     pub(super) label: String,
+    #[cfg(all(unix, feature = "fixture"))]
+    peer: Option<std::net::SocketAddr>,
 }
 
 fn must_stop() -> io::Error {
@@ -61,7 +63,33 @@ impl Manager {
             bot_id: settings.bot_id.clone(),
             owner: settings.private_user.clone(),
             label: bot.label()?,
+            #[cfg(all(unix, feature = "fixture"))]
+            peer: settings.fixture_peer,
         })
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn setup_selected_terminal(&self, action: &str, row: &str) -> io::Result<()> {
+        if action != "replace_credentials"
+            || std::env::var_os("WECODE_SELECTED_SETUP_READY").is_none()
+        {
+            return Err(pairing::changed());
+        }
+        let picked = self.selected_rebind(row)?;
+        #[cfg(feature = "fixture")]
+        let endpoint = crate::wire::Endpoint::loopback(
+            picked
+                .peer
+                .ok_or_else(|| setup::error("fixture loopback required"))?,
+        )
+        .map_err(setup::error)?;
+        #[cfg(not(feature = "fixture"))]
+        let endpoint = crate::wire::Endpoint::official();
+        let (secret, owner) =
+            setup::terminal::replace_secret(endpoint, &picked.bot_id, &picked.owner, || {
+                self.reserve_rebind(&picked, &picked.bot_id)
+            })?;
+        self.commit_rebind(&picked, &picked.bot_id, &owner, secret, await_host_commit)
     }
 
     /// A long-lived subscriber to the same Bot can replace the existing socket.

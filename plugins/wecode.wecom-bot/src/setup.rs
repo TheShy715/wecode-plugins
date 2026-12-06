@@ -2,6 +2,8 @@
 //! identity of the person who will message it. Bind that identity separately.
 pub(crate) mod browser;
 mod qr;
+#[cfg(unix)]
+pub(crate) mod terminal;
 
 use crate::{
     config::Settings,

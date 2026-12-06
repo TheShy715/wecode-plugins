@@ -23,7 +23,7 @@ assert set(manifest["host_requires"]) == {
 }
 expected = {entry, "plugin.json", "commands.json", "command-forms.json", "chat-tools.json",
             "management-panel.json", "local-web-setup.json", "channel-workspace-setup.json",
-            "local-setup-actions.json",
+            "local-setup-actions.json", "local-terminal-setup-actions.json",
             "THIRD-PARTY-NOTICES.txt"}
 with zipfile.ZipFile(archive) as packed:
     assert len(packed.infolist()) == len(expected)
@@ -47,9 +47,9 @@ rebind = next(a for a in panel["actions"] if a["id"] == "replace_credentials")
 assert rebind["confirm"].strip() and "field" not in rebind
 assert next(a for a in panel["actions"] if a["id"] == "unbind")["confirm"].strip()
 assert json.loads((package / "local-web-setup.json").read_bytes()) == {"format": 1}
-assert json.loads((package / "local-setup-actions.json").read_bytes()) == {
-    "format": 1, "actions": ["replace_credentials"],
-}
+selected_setup = {"format": 1, "actions": ["replace_credentials"]}
+assert json.loads((package / "local-setup-actions.json").read_bytes()) == selected_setup
+assert json.loads((package / "local-terminal-setup-actions.json").read_bytes()) == selected_setup
 assert json.loads((package / "channel-workspace-setup.json").read_bytes()) == {
     "format": 1, "lock": "catalogue.lock",
 }

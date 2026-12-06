@@ -28,12 +28,31 @@ pub fn run() -> Result<(), String> {
             serve(&state, io::stdin().lock(), io::stdout().lock())
                 .map_err(|_| "invalid management protocol or closed host pipe".into())
         }
-        [op @ ("--wecode-local-setup" | "--wecode-local-web-setup")] => {
+        [
+            op @ ("--wecode-local-setup"
+            | "--wecode-local-web-setup"
+            | "--wecode-local-terminal-setup"),
+        ] => {
             let path = std::env::var_os("WECODE_PLUGIN_DATA_DIR")
                 .ok_or("managed state directory was not granted")?;
             let state = StateDir::open(Path::new(&path)).map_err(|_| "本机私有配置目录不可用。")?;
             let manager = Manager::new(state);
-            (if *op == "--wecode-local-setup"
+            (if *op == "--wecode-local-terminal-setup" {
+                #[cfg(unix)]
+                {
+                    match (
+                        std::env::var("WECODE_SELECTED_SETUP_ACTION"),
+                        std::env::var("WECODE_SELECTED_SETUP_ROW"),
+                    ) {
+                        (Ok(action), Ok(row)) => manager.setup_selected_terminal(&action, &row),
+                        _ => Err(crate::setup::error("本机选中对象不完整，未打开私密设置。")),
+                    }
+                }
+                #[cfg(not(unix))]
+                {
+                    Err(crate::setup::error("本机终端不支持这项私密设置。"))
+                }
+            } else if *op == "--wecode-local-setup"
                 && let Some(target) = std::env::var_os("WECODE_CHANNEL_SETUP_TARGET")
             {
                 target
