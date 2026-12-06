@@ -1,0 +1,315 @@
+{
+  "scope": "W-259: the selected existing channel's default for future conversations",
+  "platform": {
+    "os": "macOS 26.7.3",
+    "architecture": "arm64",
+    "hardware": "Apple M4 Pro"
+  },
+  "candidate": {
+    "hostInstalledSource": "2005b11632f28f51a05a80ba083fbb09fad1c047",
+    "hostMainProductSource": "fd6f07accb83def2c6596708ddbc6465340af96f",
+    "hostRebaseScope": "Same product patch; remote added queue, Web tool-card projection and checker changes. The rebased whole host was not reinstalled.",
+    "hostVersion": "dev-f9414fae5bb14de8",
+    "hostInstall": "Standard isolated cargo dev-install; exit 0",
+    "hostRust": "1.100.0",
+    "node": "v24.20.0",
+    "pnpm": "12.18.0",
+    "installedSha256": {
+      "wecode": "47dfe46d7a550f568c8278973dcd213c6bfa84d7c84e899085c89398e23dcf4a",
+      "wecode-app": "126a1a910f0092d61629a376cbe9783e708809c17e34b51deb32b9f6e498268c",
+      "wecode-process-supervisor": "54094d71208bc93b057d6a24604c733f98a36ee9f5273b6dc603c4b8a6626e39",
+      "wecode-tui": "c7395497969a191d744c8e0f9d826f4fdbd9485a5886b3e46a68fb61eefebc1c",
+      "index.html": "37590131a56f80b161423b444f5e948f1df617c3b92adcfb5fb344b12388a217",
+      "THIRD_PARTY_UI_NOTICES.txt": "130c4cac560705cac456bec8c637bac6f2cc7f99be8df208d14a3ef9ab156a23"
+    },
+    "authorProductSource": "59f548d06edacb338634f1225ffc9973d316dfa4",
+    "fixtureSource": "e4f8a449fd353fa641be8e995f9adb66eb3e9eb2",
+    "fixtureRust": "1.99.1",
+    "probeSource": "5394abf7090855f47a3e23ec7f3c88e9ff8fa8cb",
+    "authorFixtureSha256": "b42c48e2b99dd5284aae58c00c16b9e82a2cb58b18a0546ef6593babbfdae51c",
+    "managedPackage": "wecode.wecom-bot",
+    "packageVersion": "0.1.12",
+    "release": false,
+    "windowsInstallTested": false
+  },
+  "earlierAttempts": {
+    "officialInstall": [
+      {
+        "exit": 1,
+        "reason": "pnpm store mismatch in isolated HOME"
+      },
+      {
+        "exit": 1,
+        "reason": "locked public metadata absent from offline cache; final build used the default registry for necessary public metadata under normal pnpm policy"
+      }
+    ],
+    "tui": {
+      "exit": 1,
+      "reason": "Probe incorrectly expected closing the last TUI to stop the still-active owner; no valid cold read in this attempt.",
+      "liveReadBeforeIsolatedCleanup": {
+        "health": {
+          "http": 200,
+          "visibleChats": null
+        },
+        "chats": {
+          "http": 200,
+          "visibleChats": 3
+        }
+      },
+      "successfulFollowupsUseFreshSyntheticState": true,
+      "originalEffectsRetried": false
+    }
+  },
+  "verification": {
+    "hostCoreReleaseTests": 5,
+    "hostCoreExit": 0,
+    "hostCoreTestBinarySha256": "d3517d5d763edd26963d3f3f856d68216f1edb69e6712c47a9a7579cebb78bb9",
+    "hostCoreTestStdoutSha256": "e89b0a29a8800c9e0d126fe58734ec23cf02530e9418ef6eb322ee628cb33097",
+    "hostAppTuiReleaseCheck": "Finished, after resolving the first compilation errors",
+    "webSelectedManagementTestsPassed": 6,
+    "webTypecheckExit": 0,
+    "authorFixtureBuildExit": 0
+  },
+  "journeys": [
+    {
+      "entry": "tui",
+      "appSha256": "126a1a910f0092d61629a376cbe9783e708809c17e34b51deb32b9f6e498268c",
+      "fixtureAuthorSha256": "b42c48e2b99dd5284aae58c00c16b9e82a2cb58b18a0546ef6593babbfdae51c",
+      "seal": "5a9387af9f7036a2891e6b8de9ff71f82dc015abaf629c45736df1c2f84e334c",
+      "defaultChanges": 1,
+      "unchangedSibling": true,
+      "liveConnectionGenerations": 2,
+      "unconfirmedAndCancelledUnchanged": true,
+      "staleAndMissingLocalHeaderStatuses": [
+        409,
+        403
+      ],
+      "backgroundKeptRunningAfterTuiClosed": true,
+      "explicitOwnerStopAndColdStart": true,
+      "approvedDestinationUsedByNewInput": true,
+      "activeAndOldContinuationUseOriginal": true,
+      "newCommandModelRequests": 0,
+      "coldReadRequestsToModel": 0,
+      "loopbackModelRequests": 8,
+      "realWeCom": false,
+      "autonomousModelQuality": false,
+      "exit": 0,
+      "selectedDefaultRevision": {
+        "from": 0,
+        "to": 1,
+        "sibling": 0
+      },
+      "rawProbeStdoutSha256": "017e27870250f4a6ebbd4bc8d4c64bb56f841df14ec4c006d1de476383a160a9",
+      "privateLedgerBackupSha256": {
+        "catalog": "f7df63b12f54d4f594bcb5d3e4620d0ccd157301b2d6fef5912f127fa9980626",
+        "tasks": "8170bdcc50f417043619733cfb0ee95588b232b7cfaee2f44cf1cdc0f7157518"
+      },
+      "privateOriginalBookSha256": "20be829df0b51982a61be13b8258c3643a96ac9729d24e586f69ecbe2e10e200",
+      "ledgerCounts": {
+        "tasks": 15,
+        "records": 123,
+        "commits": 68,
+        "modelDispatch": 8,
+        "modelResult": 8,
+        "savedAiFirstConfirmation": 0
+      },
+      "ordinaryThreads": {
+        "old": {
+          "savedWorkspace": "original",
+          "channelInputs": 2,
+          "ledgerRecords": 45,
+          "ledgerRevision": 22,
+          "readToolOutcomeSha256": [
+            "3f0ffc697a6ba1f7bfc83ddf1a814f5ad0875c9b632a07583fc709363933bfd4",
+            "3f0ffc697a6ba1f7bfc83ddf1a814f5ad0875c9b632a07583fc709363933bfd4"
+          ],
+          "apiBookCanonicalSha256": "89fa72d79a960a4546dc7d420a84ec1a9dd29c6b77770153a56579c6dd56e917"
+        },
+        "new": {
+          "savedWorkspace": "selected",
+          "channelInputs": 1,
+          "ledgerRecords": 23,
+          "ledgerRevision": 11,
+          "readToolOutcomeSha256": [
+            "3bc1a28480cd5cbd0a0b35062e29ba0ecd8c5e988ff4fa510d04c2cbbccc4cb8"
+          ],
+          "apiBookCanonicalSha256": "d361433eceba5d45c473dfe49ba35eb4478a485e3499e776d06a6ed8e2b986c9"
+        },
+        "sibling": {
+          "savedWorkspace": "original",
+          "channelInputs": 1,
+          "ledgerRecords": 23,
+          "ledgerRevision": 11,
+          "readToolOutcomeSha256": [
+            "3f0ffc697a6ba1f7bfc83ddf1a814f5ad0875c9b632a07583fc709363933bfd4"
+          ],
+          "apiBookCanonicalSha256": "40ff0e43586d246ce96a2dfee08497794b3029e0e9005d10b76f249d9cee77e2"
+        }
+      }
+    },
+    {
+      "entry": "web",
+      "appSha256": "126a1a910f0092d61629a376cbe9783e708809c17e34b51deb32b9f6e498268c",
+      "fixtureAuthorSha256": "b42c48e2b99dd5284aae58c00c16b9e82a2cb58b18a0546ef6593babbfdae51c",
+      "seal": "5a9387af9f7036a2891e6b8de9ff71f82dc015abaf629c45736df1c2f84e334c",
+      "defaultChanges": 1,
+      "unchangedSibling": true,
+      "liveConnectionGenerations": 2,
+      "unconfirmedAndCancelledUnchanged": true,
+      "staleAndMissingLocalHeaderStatuses": [
+        409,
+        403
+      ],
+      "backgroundKeptRunningAfterTuiClosed": true,
+      "explicitOwnerStopAndColdStart": true,
+      "approvedDestinationUsedByNewInput": true,
+      "activeAndOldContinuationUseOriginal": true,
+      "newCommandModelRequests": 0,
+      "coldReadRequestsToModel": 0,
+      "loopbackModelRequests": 8,
+      "realWeCom": false,
+      "autonomousModelQuality": false,
+      "exit": 0,
+      "selectedDefaultRevision": {
+        "from": 0,
+        "to": 1,
+        "sibling": 0
+      },
+      "rawProbeStdoutSha256": "848cdb1178e64bae9d19ca195bb43c3b7764a74b36f015e7f788837ee00a9bbf",
+      "privateLedgerBackupSha256": {
+        "catalog": "082896b018927ea5460d1796a34d93f41a1582249e9c477d4d9bc56d65686716",
+        "tasks": "53ff8c58033185b4139f612be62a68d678f447ecda1f3eb0c1dabe91e477f756"
+      },
+      "privateOriginalBookSha256": "c3ca86de4c573d7d6f9809d9ed856b26e9e8fd346a40c026429f2a99ec7987bf",
+      "ledgerCounts": {
+        "tasks": 15,
+        "records": 123,
+        "commits": 68,
+        "modelDispatch": 8,
+        "modelResult": 8,
+        "savedAiFirstConfirmation": 0
+      },
+      "ordinaryThreads": {
+        "old": {
+          "savedWorkspace": "original",
+          "channelInputs": 2,
+          "ledgerRecords": 45,
+          "ledgerRevision": 22,
+          "readToolOutcomeSha256": [
+            "3f0ffc697a6ba1f7bfc83ddf1a814f5ad0875c9b632a07583fc709363933bfd4",
+            "3f0ffc697a6ba1f7bfc83ddf1a814f5ad0875c9b632a07583fc709363933bfd4"
+          ],
+          "apiBookCanonicalSha256": "268ab9301ef88de96a947515528d1388074fdf2acc4f895d67661766f0f22982"
+        },
+        "new": {
+          "savedWorkspace": "selected",
+          "channelInputs": 1,
+          "ledgerRecords": 23,
+          "ledgerRevision": 11,
+          "readToolOutcomeSha256": [
+            "3bc1a28480cd5cbd0a0b35062e29ba0ecd8c5e988ff4fa510d04c2cbbccc4cb8"
+          ],
+          "apiBookCanonicalSha256": "568bdce9b2bef1dc93db660db669f94984daad6df3f7e54eda843d29fcbd8d24"
+        },
+        "sibling": {
+          "savedWorkspace": "original",
+          "channelInputs": 1,
+          "ledgerRecords": 23,
+          "ledgerRevision": 11,
+          "readToolOutcomeSha256": [
+            "3f0ffc697a6ba1f7bfc83ddf1a814f5ad0875c9b632a07583fc709363933bfd4"
+          ],
+          "apiBookCanonicalSha256": "f7f768618c4ee5146f0f96935f1cc8c77ad5efe0e4ca957f55fba496457d0954"
+        }
+      }
+    },
+    {
+      "entry": "ai",
+      "appSha256": "126a1a910f0092d61629a376cbe9783e708809c17e34b51deb32b9f6e498268c",
+      "fixtureAuthorSha256": "b42c48e2b99dd5284aae58c00c16b9e82a2cb58b18a0546ef6593babbfdae51c",
+      "seal": "5a9387af9f7036a2891e6b8de9ff71f82dc015abaf629c45736df1c2f84e334c",
+      "defaultChanges": 1,
+      "unchangedSibling": true,
+      "liveConnectionGenerations": 2,
+      "unconfirmedAndCancelledUnchanged": true,
+      "staleAndMissingLocalHeaderStatuses": [
+        409,
+        403
+      ],
+      "backgroundKeptRunningAfterTuiClosed": true,
+      "explicitOwnerStopAndColdStart": true,
+      "approvedDestinationUsedByNewInput": true,
+      "activeAndOldContinuationUseOriginal": true,
+      "newCommandModelRequests": 0,
+      "coldReadRequestsToModel": 0,
+      "loopbackModelRequests": 12,
+      "realWeCom": false,
+      "autonomousModelQuality": false,
+      "exit": 0,
+      "selectedDefaultRevision": {
+        "from": 0,
+        "to": 1,
+        "sibling": 0
+      },
+      "rawProbeStdoutSha256": "6793bf2b8a3b66284aeda7ab546d6aed77f084125367f429561928af883e3c39",
+      "privateLedgerBackupSha256": {
+        "catalog": "a4fe8bd9920a7b6994f2de826c2c78f62170924551c78ddb7def2a9462238acf",
+        "tasks": "fbcb15c13af2e9800d8bb71233b30e43d6a53fec3f0a76a04e0f916d0f83cee2"
+      },
+      "privateOriginalBookSha256": "a1e27db3e663a67d18d9d8dd4fb15b1d7f9366eb15658262d5044a81345767d7",
+      "ledgerCounts": {
+        "tasks": 20,
+        "records": 167,
+        "commits": 93,
+        "modelDispatch": 12,
+        "modelResult": 12,
+        "savedAiFirstConfirmation": 1
+      },
+      "ordinaryThreads": {
+        "old": {
+          "savedWorkspace": "original",
+          "channelInputs": 2,
+          "ledgerRecords": 45,
+          "ledgerRevision": 22,
+          "readToolOutcomeSha256": [
+            "3f0ffc697a6ba1f7bfc83ddf1a814f5ad0875c9b632a07583fc709363933bfd4",
+            "3f0ffc697a6ba1f7bfc83ddf1a814f5ad0875c9b632a07583fc709363933bfd4"
+          ],
+          "apiBookCanonicalSha256": "254eecf4b10d61c56cc31bf3d5ec844b680b960158b655a727ee95800f3dba10"
+        },
+        "new": {
+          "savedWorkspace": "selected",
+          "channelInputs": 1,
+          "ledgerRecords": 23,
+          "ledgerRevision": 11,
+          "readToolOutcomeSha256": [
+            "3bc1a28480cd5cbd0a0b35062e29ba0ecd8c5e988ff4fa510d04c2cbbccc4cb8"
+          ],
+          "apiBookCanonicalSha256": "935707a938977b7eb6e46de57ef4f6df7e5a6de7a2e1c4a6d5a9950f776183ee"
+        },
+        "sibling": {
+          "savedWorkspace": "original",
+          "channelInputs": 1,
+          "ledgerRecords": 23,
+          "ledgerRevision": 11,
+          "readToolOutcomeSha256": [
+            "3f0ffc697a6ba1f7bfc83ddf1a814f5ad0875c9b632a07583fc709363933bfd4"
+          ],
+          "apiBookCanonicalSha256": "c8f0c23ebcc14a70f1472612f7cff86b9a52c605519179576e8b9ba2debff399"
+        }
+      }
+    }
+  ],
+  "compatibilityBoundary": [
+    "The author dependency declaration and ordinary unnegotiated management response are unchanged; the selected workspace action is opt-in. This is source compatibility, not a separate old-host/author installation or a downgrade test after selection.",
+    "Cold App read rechecked the original active-then-completed A thread, unchanged B thread and selected catalog; no model call. New A's original read is evidenced in the completed warm ledger snapshot.",
+    "Only the current verified local App project is offered; no arbitrary path input, re-pairing, permissions widening, account/secret change, or relocation of existing conversations.",
+    "The local peer and model are deterministic loopback fixtures. No real WeCom, autonomous model quality, Windows/Linux/macOS matrix, public release or day-to-day user data."
+  ],
+  "replay": {
+    "driver": "../tests/ordinary_workspace_default.py",
+    "webDriver": "../tests/ordinary_workspace_default.mjs",
+    "commands": "Use the regular installed host and the locked Release author built with the fixture feature. Run the driver once each with --entry tui|web|ai and independent --evidence directories; --entry web also requires --browser-deps pointing at the host's installed Playwright modules.",
+    "ledgerNote": "Each checksum identifies a read-only SQLite backup captured before explicit Stop; the book is the original API projection. No physical user database, paths, source IDs, tickets or confirmations are published."
+  }
+}
