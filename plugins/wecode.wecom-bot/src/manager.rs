@@ -437,13 +437,21 @@ impl Manager {
     }
 
     pub fn panel(&self) -> io::Result<Value> {
+        self.panel_mode(false)
+    }
+
+    pub(crate) fn panel_with_workspace(&self) -> io::Result<Value> {
+        self.panel_mode(true)
+    }
+
+    fn panel_mode(&self, workspace: bool) -> io::Result<Value> {
         let mut rows = Vec::new();
         let bots = self.slots_for(|key, _| {
             rows.push(panel::unavailable(key, "状态暂不可用"));
             Ok(())
         })?;
         for bot in bots {
-            rows.push(bot.panel_row().unwrap_or_else(|_| {
+            rows.push(bot.panel_row(workspace).unwrap_or_else(|_| {
                 panel::unavailable(
                     &bot.key,
                     &bot.label().unwrap_or_else(|_| "未命名机器人".into()),

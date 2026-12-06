@@ -22,7 +22,8 @@ assert set(manifest["host_requires"]) == {
     "ui.management-confirmation.v1",
 }
 expected = {entry, "plugin.json", "commands.json", "command-forms.json", "chat-tools.json",
-            "management-panel.json", "local-web-setup.json", "THIRD-PARTY-NOTICES.txt"}
+            "management-panel.json", "local-web-setup.json", "channel-workspace-setup.json",
+            "THIRD-PARTY-NOTICES.txt"}
 with zipfile.ZipFile(archive) as packed:
     assert len(packed.infolist()) == len(expected)
     assert set(packed.namelist()) == expected
@@ -41,6 +42,9 @@ assert panel["key_field"] == "connection_ref"
 assert [action["id"] for action in panel["actions"]] == ["confirm_current", "start", "stop", "rename", "unbind"]
 assert next(a for a in panel["actions"] if a["id"] == "unbind")["confirm"].strip()
 assert json.loads((package / "local-web-setup.json").read_bytes()) == {"format": 1}
+assert json.loads((package / "channel-workspace-setup.json").read_bytes()) == {
+    "format": 1, "lock": "catalogue.lock",
+}
 assert "tokio-tungstenite" in (package / "THIRD-PARTY-NOTICES.txt").read_text(encoding="utf-8")
 fixture = subprocess.run(
     [str(package / entry), "serve-fixture", "--state", "/unused", "--peer", "127.0.0.1:1"],

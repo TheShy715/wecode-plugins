@@ -9,11 +9,11 @@ pub(super) fn unavailable(key: &str, name: &str) -> Value {
 }
 
 impl Bot {
-    pub(super) fn panel_row(&self) -> io::Result<Value> {
-        self.pairing_view(|reference| self.panel_row_for(reference))
+    pub(super) fn panel_row(&self, workspace: bool) -> io::Result<Value> {
+        self.pairing_view(|reference| self.panel_row_for(reference, workspace))
     }
 
-    fn panel_row_for(&self, reference: &str) -> io::Result<Value> {
+    fn panel_row_for(&self, reference: &str, workspace: bool) -> io::Result<Value> {
         let status = self.status()?;
         let configured = status["configured"] == true;
         let running = status["running"] == true;
@@ -53,12 +53,25 @@ impl Bot {
                 view
             })
             .collect();
+        let offer = if workspace && confirmed {
+            self.workspace_offer(reference)?
+        } else {
+            None
+        };
         let detail = if !configured {
             "历史保留在会话目录。可在「本机设置」中重新扫码或手填绑定。".into()
         } else {
             let workspace = self.state.workspace_label(&self.state.settings()?)?;
-            let project =
-                workspace.map_or_else(|| "未绑定工作区".into(), |p| format!("工作区：{p}"));
+            let project = workspace.map_or_else(
+                || "未绑定工作区".into(),
+                |p| {
+                    if offer.is_some() {
+                        format!("初始工作区：{p}")
+                    } else {
+                        format!("工作区：{p}")
+                    }
+                },
+            );
             let next = match (phase, sessions.is_empty()) {
                 _ if !confirmed => "确认现有连接后可管理，无需重新配对。",
                 ("认证失败", _) => "请停止并重新绑定凭据。",
@@ -71,8 +84,13 @@ impl Bot {
             };
             format!("{project} · {next}")
         };
-        Ok(
-            json!({"key":reference,"label":status["name"],"status":phase,"online":phase=="在线","detail":detail,"actions":actions,"sessions":sessions}),
-        )
+        let mut row = json!({
+            "key":reference,"label":status["name"],"status":phase,"online":phase=="在线",
+            "detail":detail,"actions":actions,"sessions":sessions
+        });
+        if let Some(offer) = offer {
+            row["workspace"] = offer;
+        }
+        Ok(row)
     }
 }

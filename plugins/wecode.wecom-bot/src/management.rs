@@ -33,7 +33,14 @@ pub fn run() -> Result<(), String> {
                 .ok_or("managed state directory was not granted")?;
             let state = StateDir::open(Path::new(&path)).map_err(|_| "本机私有配置目录不可用。")?;
             let manager = Manager::new(state);
-            (if *op == "--wecode-local-web-setup" {
+            (if *op == "--wecode-local-setup"
+                && let Some(target) = std::env::var_os("WECODE_CHANNEL_SETUP_TARGET")
+            {
+                target
+                    .to_str()
+                    .ok_or_else(|| io::Error::other("invalid workspace selection"))
+                    .and_then(|target| manager.write_workspace_selection(target))
+            } else if *op == "--wecode-local-web-setup" {
                 manager.setup_browser()
             } else {
                 manager.setup()
@@ -135,7 +142,13 @@ fn outcome(state: &StateDir, request: &Value) -> Value {
         {
             return invalid_action();
         }
-        return match Manager::new(state.clone()).panel() {
+        let manager = Manager::new(state.clone());
+        let view = if std::env::var("WECODE_CHANNEL_WORKSPACE_VIEW").as_deref() == Ok("1") {
+            manager.panel_with_workspace()
+        } else {
+            manager.panel()
+        };
+        return match view {
             Ok(value) => json!({"status":"succeeded","value":value}),
             Err(_) => {
                 json!({"status":"failed","code":"state_unavailable","message":"无法读取机器人管理列表。"})

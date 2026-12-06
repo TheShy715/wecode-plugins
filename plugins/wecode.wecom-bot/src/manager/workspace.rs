@@ -7,7 +7,7 @@ use crate::{
     setup,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{
     fs::OpenOptions,
     io::{self, Write},
@@ -267,7 +267,40 @@ impl Existing {
     }
 }
 
+impl Bot {
+    /// Only returned to a host-negotiated private list projection.
+    pub(super) fn workspace_offer(&self, reference: &str) -> io::Result<Option<Value>> {
+        let Some(existing) =
+            Existing::read(self)?.filter(|selected| selected.connection_ref == reference)
+        else {
+            return Ok(None);
+        };
+        Ok(existing
+            .binding
+            .map(|binding| json!({"source":existing.source,"existing":binding})))
+    }
+}
+
 impl Manager {
+    /// The selected local setup owns the sealed, existing catalogue lock on
+    /// the host side through the subsequent Core commit. Only prove the
+    /// original grant; this branch does not take the lock again or write state.
+    pub(crate) fn write_workspace_selection(&self, reference: &str) -> io::Result<()> {
+        let slot = pairing::key(reference, false).ok_or_else(pairing::changed)?;
+        let bots = self.slots_for_target(Some(slot))?;
+        let bot = pairing::selected(&bots, slot, reference)?;
+        let receipt = bot
+            .workspace_offer(reference)?
+            .ok_or_else(pairing::changed)?;
+        let path = std::env::var_os("WECODE_CHANNEL_SETUP_RECEIPT")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .ok_or_else(|| setup::error("当前宿主未提供本机工作区确认。"))?;
+        let mut file = OpenOptions::new().write(true).truncate(true).open(path)?;
+        serde_json::to_writer(&mut file, &receipt)?;
+        file.sync_all()
+    }
+
     pub(super) fn workspace_candidates(&self) -> io::Result<Vec<Existing>> {
         self.slots()?
             .iter()
