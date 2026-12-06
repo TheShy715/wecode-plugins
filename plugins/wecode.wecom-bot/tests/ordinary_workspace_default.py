@@ -170,13 +170,18 @@ async def exercise(root, options):
         assert len(before) == 2 and all(row[3:] == (str(old), None, 0) for row in before.values())
         owners = (state / "owner-project.json", bslot / "owner-project.json")
         a_source, b_source = (json.loads(path.read_bytes())["source"] for path in owners)
-        originals = witness(*owners, state / "settings.json", bslot / "settings.json")
         for peer, name in ((a, A_LABEL), (b, B_LABEL)):
             await tui.select(name, key="Tab")
             await tui.select("启动")
             await peer.wait(lambda: peer.active is not None, f"{name} connected")
             tui.keys("Escape")
         sockets = [a.active, b.active]
+        # First normal Start migrates the intentionally seeded legacy settings.
+        # Check the actual post-Start credential and desired records unchanged.
+        a_settings = state / "legacy-settings.json"
+        identities = (*owners, a_settings, bslot / "settings.json",
+                      state / "desired.json", bslot / "desired.json")
+        originals = witness(*identities)
         panel_before = api(base, management)
         old_row, = [row for row in panel_before["rows"] if row["label"] == A_LABEL]
         old_choice = old_row["workspace"]["choice"]
@@ -271,7 +276,7 @@ async def exercise(root, options):
         new_thread = next(entry["context_id"] for entry in a_next["sessions"] if entry["context_id"] != old_thread)
         assert new_thread not in (old_thread, sibling_thread)
         assert api(base, key(old_thread)) == old_book and api(base, key(sibling_thread)) == sibling_book
-        assert witness(*owners, state / "settings.json", bslot / "settings.json") == originals
+        assert witness(*identities) == originals
         assert [a.active, b.active] == sockets and [a.auths, b.auths] == [1, 1]
         new_book = api(base, key(new_thread))
         final_calls = len(model.requests)
