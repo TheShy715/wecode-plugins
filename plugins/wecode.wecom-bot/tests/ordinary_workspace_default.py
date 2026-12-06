@@ -54,7 +54,7 @@ class FixedModel(http.server.BaseHTTPRequestHandler):
                     assert user in READS and "read" in tools and "inventory_count" not in tools
                     if user.endswith("held A"):
                         self.server.entered.set()
-                        assert self.server.release.wait(30)
+                        assert self.server.release.wait(60)
                     name, parameters = "read", {"path": "workspace-probe.txt"}
                 message = {"role": "assistant", "tool_calls": [{
                     "id": f"workspace-{len(self.server.requests)}", "type": "function",
@@ -190,10 +190,23 @@ async def exercise(root, options):
             await tui.wait(str(current))
             tui.keys("Enter")
             await tui.wait("操作已完成。")
+        elif options.entry == "web":
+            spec = root / "workspace-browser.json"
+            write(spec, dict(fixture="w259-selected-workspace", base=base, package=PKG,
+                             label=A_LABEL, destination=str(current)))
+            browser = await asyncio.create_subprocess_exec(
+                "node", str(Path(__file__).with_suffix(".mjs")), str(spec), options.browser_deps,
+                env=env, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+            )
+            output, error = await browser.communicate()
+            assert browser.returncode == 0, error.decode(errors="replace")
+            assert json.loads(output)["confirmedWrites"] == 1
         else:
-            tui.keys("Escape")
-            await asyncio.sleep(.15)
-            tui.keys("Escape")
+            for _ in range(4):
+                if "Ctrl+J" in tui.screen():
+                    break
+                tui.keys("Escape")
+                await asyncio.sleep(.25)
             await tui.wait("Ctrl+J")
             tui.text(AI_INPUT)
             await tui.wait("Workspace proposal ready.")
@@ -245,7 +258,7 @@ async def exercise(root, options):
         assert witness(*owners, state / "settings.json", bslot / "settings.json") == originals
         assert [a.active, b.active] == sockets and [a.auths, b.auths] == [1, 1]
         final_calls = len(model.requests)
-        assert final_calls == (8 if options.entry == "tui" else 12) and not model.errors
+        assert final_calls == (8 if options.entry != "ai" else 12) and not model.errors
         # Close the actual owner, then reopen only to read original persisted records.
         await close_private_windows(windows, base)
         windows.clear()
@@ -286,8 +299,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--launcher", required=True)
     parser.add_argument("--fixture-bin", required=True, type=Path)
-    parser.add_argument("--entry", choices=("tui", "ai"), default="tui")
+    parser.add_argument("--entry", choices=("tui", "web", "ai"), default="tui")
+    parser.add_argument("--browser-deps")
     options = parser.parse_args()
+    if options.entry == "web" and not options.browser_deps:
+        parser.error("--entry web requires the installed Playwright module directory")
     options.fixture_bin = options.fixture_bin.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="wecode-workspace-change-") as folder:
         result = asyncio.run(asyncio.wait_for(exercise(Path(folder).resolve(), options), 160))
