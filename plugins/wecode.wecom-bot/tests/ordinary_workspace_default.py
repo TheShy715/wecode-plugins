@@ -21,7 +21,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 
 from installed import BOT, DUMMY, MEMBER, PKG, Synthetic, api, binary_setup, dumped, port, sha, write
 from native_panel import Tui, label, open_plugins
-from owner_workspace_ui import bot_key, choose, close_private_windows
+from owner_workspace_ui import bot_key, choose
 
 A_LABEL = label(BOT, legacy=True)
 B_LABEL = "Fixture workspace B"
@@ -124,6 +124,38 @@ def witness(*paths):
     return [(p.stat().st_ino, sha(p)) for p in paths]
 
 
+async def close_windows(windows):
+    for window in reversed(windows):
+        try:
+            window.keys("C-q")
+        except subprocess.CalledProcessError:
+            pass
+    if windows:
+        await asyncio.sleep(.4)
+    for window in reversed(windows):
+        window.close()
+    windows.clear()
+
+
+async def stop_owner(launcher, profile, env, base):
+    try:
+        api(base, "/api/health")
+    except OSError:
+        return False
+    stopped = await asyncio.to_thread(
+        subprocess.run, [str(launcher), "stop", "--profile", str(profile)],
+        env=env, capture_output=True, text=True, timeout=20,
+    )
+    assert stopped.returncode == 0, stopped.stdout + stopped.stderr
+    for _ in range(100):
+        try:
+            api(base, "/api/health")
+        except OSError:
+            return True
+        await asyncio.sleep(.08)
+    raise AssertionError("ordinary Stop did not release the isolated owner")
+
+
 async def exercise(root, options):
     home, old = root / "home", root / "old"
     home.mkdir(mode=0o700)
@@ -142,6 +174,7 @@ async def exercise(root, options):
     peers = [await asyncio.start_server(peer.conn, "127.0.0.1", 0) for peer in (a, b)]
     ports = [server.sockets[0].getsockname()[1] for server in peers]
     windows, cold = [], None
+    profile, base = None, None
     management = f"/api/instances/local/plugin-management/{PKG}"
     try:
         app, profile, current, seal, base = binary_setup(
@@ -281,9 +314,19 @@ async def exercise(root, options):
         new_book = api(base, key(new_thread))
         final_calls = len(model.requests)
         assert final_calls == (8 if options.entry != "ai" else 12) and not model.errors
-        # Close the actual owner, then reopen only to read original persisted records.
-        await close_private_windows(windows, base)
-        windows.clear()
+        archive_evidence(root, options.evidence, dict(
+            oldThread=old_thread, newThread=new_thread, siblingThread=sibling_thread,
+            old=old_book, new=new_book, sibling=sibling_book, requests=model.requests,
+            registered={scope: list(row) for scope, row in before.items()},
+            selected={scope: list(row) for scope, row in committed.items()},
+        ))
+        # The ordinary owner must stay up with both background connections
+        # after the last TUI closes. Stop it explicitly before the cold read.
+        await close_windows(windows)
+        assert api(base, "/api/health") and [a.active, b.active] == sockets
+        assert await stop_owner(launcher, profile, env, base)
+        await a.wait(lambda: a.active is None, "old A socket closed after explicit Stop")
+        await b.wait(lambda: b.active is None, "old B socket closed after explicit Stop")
         cold = subprocess.Popen([str(launcher), "serve", "--profile", str(profile)], env=env,
                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         for _ in range(180):
@@ -297,24 +340,22 @@ async def exercise(root, options):
             raise AssertionError("reopened App unavailable")
         assert api(base, key(old_thread)) == old_book and api(base, key(sibling_thread)) == sibling_book
         assert catalog(root) == committed and len(model.requests) == final_calls
-        archive_evidence(root, options.evidence, dict(
-            oldThread=old_thread, newThread=new_thread, siblingThread=sibling_thread,
-            old=old_book, new=new_book, sibling=sibling_book, requests=model.requests,
-            registered={scope: list(row) for scope, row in before.items()},
-            selected={scope: list(row) for scope, row in committed.items()},
-        ))
+        assert await stop_owner(launcher, profile, env, base)
+        assert await asyncio.to_thread(cold.wait, timeout=15) == 0
+        cold = None
         return dict(entry=options.entry, appSha256=sha(app), fixtureAuthorSha256=sha(options.fixture_bin),
                     seal=seal, defaultChanges=1, unchangedSibling=True, liveConnectionGenerations=2,
-                    unconfirmedAndCancelledUnchanged=True, staleAndNonlocalHeaderStatuses=[409,403],
+                    unconfirmedAndCancelledUnchanged=True, staleAndMissingLocalHeaderStatuses=[409,403],
+                    backgroundKeptRunningAfterTuiClosed=True, explicitOwnerStopAndColdStart=True,
                     approvedDestinationUsedByNewInput=True, activeAndOldContinuationUseOriginal=True,
                     newCommandModelRequests=0, coldReadRequestsToModel=0, loopbackModelRequests=final_calls,
                     realWeCom=False, autonomousModelQuality=False)
     finally:
         model.release.set()
-        if windows:
-            await close_private_windows(windows, base)
+        await close_windows(windows)
+        if profile is not None and base is not None:
+            await stop_owner(launcher, profile, env, base)
         if cold is not None:
-            cold.terminate()
             await asyncio.to_thread(cold.wait, timeout=15)
         for server in peers:
             server.close()
