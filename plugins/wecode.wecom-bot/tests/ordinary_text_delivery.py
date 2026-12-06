@@ -29,6 +29,24 @@ INPUT = {arm: f"Read back synthetic terminal receipt {i}." for i, arm in enumera
 ANSWER = {arm: f"合成任务 {i} 已完成。🪶" for i, arm in enumerate(ARMS, 1)}
 EXPECTED = {"confirmed": "confirmed", "rejected": "rejected", "unconfirmed": "unknown"}
 NACK = 45009  # a definite, matching nonzero ACK from the isolated peer only
+STATUS_PREFIX = "已完成。\n"
+STATUS_BYTE_LIMIT = 20480
+BOUNDARY_ARM = "byte-boundary"
+BOUNDARY_INPUT = "Return the synthetic UTF-8 status at the wire byte limit."
+
+
+def boundary_answer():
+    utf8 = "中🪶"
+    bytes_left = STATUS_BYTE_LIMIT - len(STATUS_PREFIX.encode())
+    n, remainder = divmod(bytes_left, len(utf8.encode()))
+    return utf8 * n + "x" * remainder
+
+
+DELIVERY_NOTE = {
+    "confirmed": "企微已确认接收（不代表已读）",
+    "rejected": "企微明确拒绝接收",
+    "unconfirmed": "企微是否接收尚未确认",
+}
 
 
 class FixedText(http.server.BaseHTTPRequestHandler):
@@ -40,11 +58,15 @@ class FixedText(http.server.BaseHTTPRequestHandler):
             assert self.path == "/v1/chat/completions"
             req = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             utterance = next(m["content"] for m in reversed(req["messages"]) if m["role"] == "user")
-            [arm] = [arm for arm in ARMS if INPUT[arm] == utterance]
+            if utterance == BOUNDARY_INPUT:
+                arm, answer = BOUNDARY_ARM, boundary_answer()
+            else:
+                [arm] = [arm for arm in ARMS if INPUT[arm] == utterance]
+                answer = ANSWER[arm]
             assert req.get("stream") is not True
             self.server.requests.append(arm)
             payload = dumped({"id": f"synthetic-{arm}", "choices": [{
-                "index": 0, "message": {"role": "assistant", "content": ANSWER[arm]},
+                "index": 0, "message": {"role": "assistant", "content": answer},
                 "finish_reason": "stop",
             }]}).encode()
             self.send_response(200)
@@ -90,6 +112,34 @@ def author_rows(db):
         ).fetchall()
 
 
+def status_controls(db):
+    with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as con:
+        return con.execute(
+            """SELECT d.status FROM bot_inbox i
+               LEFT JOIN bot_delivery d ON d.event=i.event AND d.phase='control'
+               WHERE i.action='status' ORDER BY i.rowid"""
+        ).fetchall()
+
+
+def initial_origin_count(db):
+    with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as con:
+        if "reply_origin" not in {row[1] for row in con.execute("PRAGMA table_info(bot_delivery)")}:
+            return 0  # the old install is the real missing-provenance control
+        return con.execute("""SELECT count(*) FROM bot_inbox b
+                              JOIN bot_delivery d ON d.event=b.event AND d.phase='final'
+                              WHERE b.action='submit' AND d.reply_origin='initial_ordinary_text_v1'""").fetchone()[0]
+
+
+async def owner_status(peer, db, name, answer):
+    before = len(status_controls(db))
+    await peer.emit(name, "/status")
+    body = (await peer.result(name))["stream"]["content"]
+    await peer.wait(lambda: len(rows := status_controls(db)) == before + 1
+                    and rows[-1] == ("confirmed",), "the new status frame got its own ACK")
+    assert body.startswith(STATUS_PREFIX) and body.endswith(answer)
+    return body
+
+
 def owned_facts(base, session, answer):
     assert session["mode"] == "tools", session
     thread, run = session["threadId"], session["runId"]
@@ -105,6 +155,34 @@ def owned_facts(base, session, answer):
     [result] = [r["ModelResult"] for r in records if r.get("ModelResult", {}).get("intent_id") == call]
     assert answer in dumped(result)
     return records, hashlib.sha256(dumped(result).encode()).hexdigest()
+
+
+async def boundary_status(peer, db, base, manage, old_rows, sessions):
+    answer = boundary_answer()
+    msg = await peer.emit(BOUNDARY_ARM, BOUNDARY_INPUT)
+    final = (await peer.result(BOUNDARY_ARM))["stream"]
+    assert final["content"] == answer
+    await peer.wait(lambda: len(rows := author_rows(db)) == len(old_rows) + 1
+                    and rows[-1][-1] == "confirmed", "original long reply got its own ACK")
+    before = author_rows(db)
+    assert before[:-1] == old_rows and before[-1][2:] == ("completed", 0, "confirmed")
+    [session] = manage("status")["sessions"]
+    assert session["runId"] not in {v["runId"] for v in sessions.values()}
+    rows, original = owned_facts(base, session, answer)
+    visible = await owner_status(peer, db, "status-" + BOUNDARY_ARM, answer)
+    expected = (STATUS_PREFIX + answer).encode()
+    assert len(expected) == STATUS_BYTE_LIMIT and visible.encode() == expected
+    assert author_rows(db) == before
+    _, readback = owned_facts(base, session, answer)
+    records_url = "/api/tasks/ag-ui-tools/" + session["threadId"]
+    assert readback == original and api(base, records_url)["records"] == rows
+    await peer.emit(BOUNDARY_ARM, BOUNDARY_INPUT, req="repeat-" + BOUNDARY_ARM)
+    shape = {"bytes": len(visible.encode()),
+             "sha256": hashlib.sha256(visible.encode()).hexdigest(),
+             "original_answer_bytes": len(answer.encode()),
+             "original_model_result_sha256": original,
+             "no_note_or_additional_truncation": True}
+    return shape, before, msg, records_url, rows
 
 
 async def exercise(root, opts):
@@ -189,6 +267,13 @@ async def exercise(root, opts):
                             "delivery_receipt": delivery, "new_generation": peer.auths - sockets,
                             "original_record_count_at_read": len(records),
                             "original_model_result_sha256": result_sha}
+            if opts.original_delivery_status:
+                results[arm]["owner_status"] = await owner_status(
+                    peer, db, "delivery-state-" + arm, ANSWER[arm],
+                )
+                # The status response got ACK 0; the original rejection or
+                # uncertainty must not be replaced by that new control receipt.
+                assert author_rows(db)[-1][-1] == delivery
         assert len({session["runId"] for session in sessions.values()}) == len(ARMS)
         assert tuple(model.requests) == ARMS and not model.errors
         original_rows = author_rows(db)
@@ -203,6 +288,14 @@ async def exercise(root, opts):
             await peer.emit("original-read-" + arm, "/status")
             read = (await peer.result("original-read-" + arm))["stream"]["content"]
             assert ANSWER[ARMS[-1]] in read, "fresh status did not reach the same bound conversation"
+        if opts.original_delivery_status:
+            observer = "other-sender-status"
+            controls = len(status_controls(db))
+            await peer.emit(observer, "/status", sender="ungranted-fixture-observer")
+            witness = await owner_status(peer, db, "owner-after-observer", ANSWER[ARMS[-1]])
+            assert witness == results[ARMS[-1]]["owner_status"]
+            assert not peer.posts.get("req-" + observer)
+            assert len(status_controls(db)) == controls + 1
         assert manage("status")["sessions"] == [sessions[ARMS[-1]]]
         assert all(api(base, "/api/tasks/ag-ui-tools/" + thread) == prior
                    for thread, prior in originals.items()), last_thread
@@ -210,18 +303,37 @@ async def exercise(root, opts):
         assert sum(len(peer.posts.get("req-" + arm, [])) for arm in ARMS) == present
         assert not peer.notices and not peer.error
         assert author_rows(db) == original_rows and tuple(model.requests) == ARMS and not model.errors
+        all_rows, requests = original_rows, ARMS
+        if opts.original_delivery_status:
+            byte_case, all_rows, byte_request, byte_url, byte_records = await boundary_status(
+                peer, db, base, manage, original_rows, sessions,
+            )
+            requests += (BOUNDARY_ARM,)
         manage("stop")
         await peer.wait(lambda: peer.active is None and not peer.clients, "isolated author finished")
         started = False
-        assert author_rows(db) == original_rows and tuple(model.requests) == ARMS and not model.errors
-        assert not any(k.startswith("repeat-") for k in peer.posts) and not peer.notices
-        return {"scope":"ordinary native same-owner text replies with synthetic transport",
+        assert author_rows(db) == all_rows and tuple(model.requests) == requests and not model.errors
+        assert not any(k.startswith("repeat-") for k in peer.posts) and not peer.notices and not peer.error
+        proof = {"scope":"ordinary native same-owner text replies with synthetic transport",
                 "host_app_sha256":sha(app), "launcher_sha256":sha(opts.launcher),
                 "fixture_author_sha256":sha(opts.fixture_bin), "package_seal":seal,
                 "cases":results, "model_requests":len(model.requests), "same_originals_after_readback":True,
                 "duplicate_delivery_frames":sum(len(frames) for key, frames in peer.posts.items()
                                                  if key.startswith("repeat-")),
                 "proactive_messages":len(peer.notices), "real_wecom":False, "real_model":False}
+        if opts.original_delivery_status:
+            assert not peer.posts.get("req-" + observer)
+            assert len(status_controls(db)) == controls + 2
+            assert sum(frame.get("stream", {}).get("finish") is True
+                       for frame in peer.posts[byte_request]) == 1
+            assert api(base, byte_url)["records"] == byte_records
+            proof["byte_boundary"] = byte_case
+            proof["status_scope"] = {
+                "owner_status_replies_checked_for_own_ack":len(ARMS)+2,
+                "other_sender_responses":len(peer.posts.get("req-" + observer, [])),
+                "initial_origin_count":initial_origin_count(db),
+            }
+        return proof
     finally:
         try:
             if started:
@@ -243,6 +355,7 @@ if __name__ == "__main__":
     parser.add_argument("--launcher", required=True, type=Path)
     parser.add_argument("--fixture-bin", required=True, type=Path)
     parser.add_argument("--proof", required=True, type=Path)
+    parser.add_argument("--original-delivery-status", action="store_true")
     args = parser.parse_args()
     args.launcher = args.launcher.resolve(strict=True)
     args.fixture_bin = args.fixture_bin.resolve(strict=True)
@@ -255,3 +368,10 @@ if __name__ == "__main__":
     print(dumped(report))
     actual = {arm: item["delivery_receipt"] for arm, item in report["cases"].items()}
     assert actual == EXPECTED, f"transport receipt mismatch: {actual}, expected {EXPECTED}"
+    if args.original_delivery_status:
+        actual_status = {arm: item["owner_status"] for arm, item in report["cases"].items()}
+        expected_status = {arm: f"已完成。\n原回复投递：{DELIVERY_NOTE[arm]}。\n\n{ANSWER[arm]}"
+                           for arm in ARMS}
+        assert actual_status == expected_status, f"missing or wrong original delivery status: {actual_status}"
+        assert report["status_scope"] == {"owner_status_replies_checked_for_own_ack":5,
+                                          "other_sender_responses":0, "initial_origin_count":4}

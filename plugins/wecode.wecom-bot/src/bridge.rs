@@ -24,7 +24,7 @@ impl InputMedia<'_> {
     }
 }
 
-use crate::ledger::{Admission, Ledger, Row};
+use crate::ledger::{Admission, InitialTextReceipt, Ledger, Row};
 pub use admission::Prepared;
 use host::{Fault, Host, Task};
 use serde::{Deserialize, Serialize};
@@ -866,7 +866,20 @@ impl Bridge {
                 ("status", State::Working) if let Some(phase) = t.work_phase => {
                     phase.label().into()
                 }
-                ("status", State::Completed) if t.exportable => format!("已完成。\n{}", t.text),
+                ("status", State::Completed) => {
+                    let receipt = self
+                        .host
+                        .native
+                        .as_ref()
+                        .filter(|_| ordinary_task_reference(&t.id).is_some())
+                        .and_then(|owner| {
+                            self.db
+                                .initial_text_receipt(&row.event, &t.id, owner.owner_source())
+                                .ok()
+                                .flatten()
+                        });
+                    completed_status(t.text, t.exportable, receipt)
+                }
                 // A stop response is a control receipt, not a second copy of the
                 // answer that the user just asked us not to send.
                 ("stop", State::Completed) => "任务已结束；已完成的操作不会回滚。".into(),
@@ -982,6 +995,15 @@ impl Bridge {
     pub fn begin_delivery(&self, r: &Reply) -> Result<bool, BridgeError> {
         self.db.begin_delivery(&r.event, r.phase())
     }
+    pub(crate) fn begin_initial_text_delivery(&self, r: &Reply) -> Result<bool, BridgeError> {
+        match &self.host.native {
+            Some(owner) => self
+                .db
+                .begin_initial_text_final(&r.event, owner.owner_source()),
+            None => self.begin_delivery(r),
+        }
+    }
+
     pub(crate) fn record_unsent_export(&self, r: &Reply) -> Result<(), BridgeError> {
         self.db.set_delivery_status(&r.event, r.phase(), "not_sent")
     }
@@ -1029,6 +1051,26 @@ impl Bridge {
         self.db.finish_delivery(&r.event, r.phase(), confirmed)
     }
 }
+fn completed_status(text: String, exportable: bool, receipt: Option<InitialTextReceipt>) -> String {
+    const DONE: &str = "已完成。\n";
+    let note = receipt.map(|receipt| match receipt {
+        InitialTextReceipt::Confirmed => "原回复投递：企微已确认接收（不代表已读）。",
+        InitialTextReceipt::Rejected => "原回复投递：企微明确拒绝接收。",
+        InitialTextReceipt::Unknown => "原回复投递：企微是否接收尚未确认。",
+    });
+    let note = note.filter(|note| {
+        // Do not let optional delivery metadata displace any original answer bytes.
+        let overhead = note.len() + if exportable { DONE.len() + 2 } else { 1 };
+        text.len() <= crate::reply::STREAM_BYTES.saturating_sub(overhead)
+    });
+    match (exportable, note) {
+        (true, Some(note)) => format!("{DONE}{note}\n\n{text}"),
+        (false, Some(note)) => format!("{text}\n{note}"),
+        (true, None) => format!("{DONE}{text}"),
+        (false, None) => text,
+    }
+}
+
 impl Reply {
     pub(crate) fn is_running_submission(&self) -> bool {
         self.kind == Action::Submit && self.state == State::Working && self.task.is_some()
@@ -1133,6 +1175,55 @@ mod notification_keys {
             assert!(!claim(&reconnected, domain, &digest));
             assert!(claim(&input, domain, &digest));
             assert!(!claim(&input, domain, &digest));
+        }
+    }
+}
+
+#[cfg(test)]
+mod status_view {
+    use super::{InitialTextReceipt, completed_status};
+    use crate::reply::STREAM_BYTES;
+
+    #[test]
+    fn original_delivery_note_does_not_displace_utf8_answer_bytes() {
+        const DONE: &str = "已完成。\n";
+        const NOTE: &str = "原回复投递：企微已确认接收（不代表已读）。";
+        let answer = |n: usize| {
+            let chars = "🪶中";
+            format!(
+                "{}{}",
+                chars.repeat(n / chars.len()),
+                "x".repeat(n % chars.len())
+            )
+        };
+        let receipt = Some(InitialTextReceipt::Confirmed);
+        for exportable in [true, false] {
+            let unlabelled_overhead = if exportable { DONE.len() } else { 0 };
+            let labelled_overhead =
+                unlabelled_overhead + NOTE.len() + if exportable { 2 } else { 1 };
+            let last_fit = STREAM_BYTES - labelled_overhead;
+            let raw = answer(last_fit);
+            let expected = if exportable {
+                format!("{DONE}{NOTE}\n\n{raw}")
+            } else {
+                format!("{raw}\n{NOTE}")
+            };
+            assert_eq!(expected.len(), STREAM_BYTES);
+            assert_eq!(completed_status(raw, exportable, receipt), expected);
+
+            for bytes in [
+                last_fit + 1,
+                STREAM_BYTES - unlabelled_overhead,
+                STREAM_BYTES + 7,
+            ] {
+                let raw = answer(bytes);
+                let expected = if exportable {
+                    format!("{DONE}{raw}")
+                } else {
+                    raw.clone()
+                };
+                assert_eq!(completed_status(raw, exportable, receipt), expected);
+            }
         }
     }
 }

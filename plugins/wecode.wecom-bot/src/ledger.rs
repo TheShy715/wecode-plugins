@@ -51,6 +51,14 @@ pub(crate) enum Admission {
     Wait(Row),
     Refused,
 }
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum InitialTextReceipt {
+    Confirmed,
+    Rejected,
+    Unknown,
+}
+
+const INITIAL_TEXT_FINAL: &str = "initial_ordinary_text_v1";
 const FIELDS: &str = "event,context,task,state,target,action,resume_from,resume_applied";
 fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
     Ok(Row {
@@ -108,17 +116,19 @@ impl Ledger {
              CREATE INDEX IF NOT EXISTS bot_inflight ON bot_inbox(state) WHERE state IN ('sending','working','unknown');
              CREATE TABLE IF NOT EXISTS bot_delivery (
                  event TEXT NOT NULL REFERENCES bot_inbox(event),phase TEXT NOT NULL,status TEXT NOT NULL,
-                 PRIMARY KEY(event,phase));
+                 reply_origin TEXT, PRIMARY KEY(event,phase));
              CREATE TABLE IF NOT EXISTS bot_authorities (slot TEXT PRIMARY KEY, origin TEXT NOT NULL, peer TEXT);")?;
             // Old readers still see an ordinary unknown receipt and cannot resend it. Only
             // the newer reader can resolve its original phase over a read-only host request.
-            for (name, sql) in [
-                ("resume_from","ALTER TABLE bot_inbox ADD COLUMN resume_from TEXT REFERENCES bot_inbox(event)"),
-                ("resume_applied","ALTER TABLE bot_inbox ADD COLUMN resume_applied INTEGER NOT NULL DEFAULT 0"),
+            for (table, name, sql) in [
+                ("bot_inbox","resume_from","ALTER TABLE bot_inbox ADD COLUMN resume_from TEXT REFERENCES bot_inbox(event)"),
+                ("bot_inbox","resume_applied","ALTER TABLE bot_inbox ADD COLUMN resume_applied INTEGER NOT NULL DEFAULT 0"),
+                // Old final rows can be media or proactive notifications. Never infer or backfill.
+                ("bot_delivery","reply_origin","ALTER TABLE bot_delivery ADD COLUMN reply_origin TEXT"),
             ] {
                 let exists:bool=t.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM pragma_table_info('bot_inbox') WHERE name=?1)",
-                    [name],|r|r.get(0),
+                    "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name=?2)",
+                    params![table, name],|r|r.get(0),
                 )?;
                 if !exists { t.execute(sql,[])?; }
             }
@@ -512,7 +522,61 @@ impl Ledger {
         )? == 1)
     }
     pub fn begin_delivery(&self, event: &str, phase: &str) -> Result<bool> {
-        Ok(self.conn()?.execute("INSERT INTO bot_delivery(event,phase,status) SELECT event,?2,'sending' FROM bot_inbox WHERE event=?1 AND NOT(action='submit' AND stop!=0 AND state='completed') ON CONFLICT(event,phase) DO NOTHING",params![event,phase])?==1)
+        self.claim_delivery(event, phase, None)
+    }
+
+    pub(crate) fn begin_initial_text_final(&self, event: &str, owner_scope: &str) -> Result<bool> {
+        self.claim_delivery(event, "final", Some(owner_scope))
+    }
+
+    fn claim_delivery(&self, event: &str, phase: &str, owner_scope: Option<&str>) -> Result<bool> {
+        // Same event/phase claim as old clients, including on rollback. Record
+        // transport provenance together with the first claim, not on ACK or read.
+        Ok(self.conn()?.execute(
+            "INSERT INTO bot_delivery(event,phase,status,reply_origin)
+             SELECT b.event,?2,'sending',
+               CASE WHEN b.scope=?3 AND b.action='submit' AND b.state='completed'
+                      AND b.task IS NOT NULL AND NOT EXISTS(
+                   SELECT 1 FROM bot_delivery previous WHERE previous.event=b.event
+                      AND previous.phase IN ('progress','stop_close')
+               ) THEN ?4 END
+             FROM bot_inbox b WHERE b.event=?1 AND NOT(b.action='submit' AND b.stop!=0 AND b.state='completed')
+             ON CONFLICT(event,phase) DO NOTHING",
+            params![event, phase, owner_scope, INITIAL_TEXT_FINAL],
+        )? == 1)
+    }
+
+    pub(crate) fn initial_text_receipt(
+        &self,
+        status_event: &str,
+        task: &str,
+        owner_scope: &str,
+    ) -> Result<Option<InitialTextReceipt>> {
+        let db = Connection::open_with_flags(
+            &self.0,
+            OpenFlags::SQLITE_OPEN_READ_ONLY
+                | OpenFlags::SQLITE_OPEN_NO_MUTEX
+                | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )?;
+        db.busy_timeout(Duration::from_millis(30))?;
+        let status: Option<String> = db
+            .query_row(
+                "SELECT d.status FROM bot_inbox q
+                 JOIN bot_inbox original ON original.event=q.target AND original.scope=q.scope AND original.context=q.context
+                 JOIN bot_delivery d ON d.event=original.event AND d.phase='final' AND d.reply_origin=?4
+                 WHERE q.event=?1 AND q.scope=?2 AND q.action='status'
+                   AND original.action='submit' AND original.task=?3 AND original.state='completed'",
+                params![status_event, owner_scope, task, INITIAL_TEXT_FINAL],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(match status.as_deref() {
+            Some("confirmed") => Some(InitialTextReceipt::Confirmed),
+            Some("rejected") => Some(InitialTextReceipt::Rejected),
+            Some("unknown") => Some(InitialTextReceipt::Unknown),
+            // Reservation, locally unsent and absent do not prove a terminal wire attempt.
+            _ => None,
+        })
     }
     pub fn begin_export_notice(&self, event: &str) -> Result<bool> {
         Ok(self.conn()?.execute(
@@ -707,6 +771,218 @@ mod stage_tests {
             assert!(!db.begin_export_notice(name).unwrap());
         }
         assert!(!db.begin_export_notice("missing").unwrap());
+    }
+
+    #[test]
+    fn initial_text_receipt_uses_the_frozen_owner_target_not_the_status_callback_ack() {
+        let dir = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+        let db = Ledger::open(&dir.path().join("events.sqlite")).unwrap();
+        let key = |scope: &str, event: &str| Key {
+            scope: scope.into(),
+            event: event.into(),
+            digest: event.into(),
+            generation: "current".into(),
+        };
+        let mut observed = Vec::new();
+        for (n, (wire, receipt)) in [
+            ("confirmed", InitialTextReceipt::Confirmed),
+            ("rejected", InitialTextReceipt::Rejected),
+            ("unknown", InitialTextReceipt::Unknown),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let event = format!("submit-{n}");
+            let query = format!("status-{n}");
+            let task = format!("ordinary-v1:thread:run-{n}");
+            db.admit(&key("owner", &event), Action::Submit, 0, false, false)
+                .unwrap();
+            db.save_task(&event, &task, State::Completed).unwrap();
+            db.admit(&key("owner", &query), Action::Status, 0, false, false)
+                .unwrap();
+            assert!(db.begin_delivery(&query, "control").unwrap());
+            db.set_delivery_status(&query, "control", "confirmed")
+                .unwrap();
+            assert_eq!(
+                db.initial_text_receipt(&query, &task, "owner").unwrap(),
+                None
+            );
+            assert!(db.begin_initial_text_final(&event, "owner").unwrap());
+            assert!(!db.begin_delivery(&event, "final").unwrap());
+            assert_eq!(
+                db.conn()
+                    .unwrap()
+                    .execute(
+                        "INSERT INTO bot_delivery(event,phase,status)
+                         SELECT event,'final','sending' FROM bot_inbox WHERE event=?1
+                         ON CONFLICT(event,phase) DO NOTHING",
+                        [&event],
+                    )
+                    .unwrap(),
+                0
+            );
+            assert_eq!(
+                db.initial_text_receipt(&query, &task, "owner").unwrap(),
+                None
+            );
+            db.set_delivery_status(&event, "final", wire).unwrap();
+            observed.push((query, task, receipt));
+        }
+        db.admit(
+            &key("other", "other-status"),
+            Action::Status,
+            0,
+            false,
+            false,
+        )
+        .unwrap();
+        for (query, task, receipt) in observed {
+            assert_eq!(
+                db.initial_text_receipt(&query, &task, "owner").unwrap(),
+                Some(receipt)
+            );
+            assert_eq!(
+                db.initial_text_receipt(&query, "other-task", "owner")
+                    .unwrap(),
+                None
+            );
+            assert_eq!(
+                db.initial_text_receipt(&query, &task, "other").unwrap(),
+                None
+            );
+            assert_eq!(
+                db.initial_text_receipt("other-status", &task, "owner")
+                    .unwrap(),
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn legacy_and_over_window_receipts_never_claim_an_initial_text_reply() {
+        let dir = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+        let path = dir.path().join("events.sqlite");
+        let key = |event: &str| Key {
+            scope: "owner".into(),
+            event: event.into(),
+            digest: event.into(),
+            generation: "current".into(),
+        };
+        let task = |event: &str| format!("ordinary-v1:thread:{event}");
+        let db = Ledger::open(&path).unwrap();
+        db.admit(&key("legacy"), Action::Submit, 0, false, false)
+            .unwrap();
+        db.save_task("legacy", &task("legacy"), State::Completed)
+            .unwrap();
+        {
+            // Restore the exact old three-column delivery schema in this new
+            // fixture, then use the old writer's actual explicit column list.
+            let old = db.conn().unwrap();
+            old.execute("ALTER TABLE bot_delivery DROP COLUMN reply_origin", [])
+                .unwrap();
+            assert_eq!(
+                old.execute(
+                    "INSERT INTO bot_delivery(event,phase,status) VALUES('legacy','final','confirmed')",
+                    [],
+                )
+                .unwrap(),
+                1
+            );
+        }
+        drop(db);
+        drop(Ledger::open(&path).unwrap());
+        let db = Ledger::open(&path).unwrap();
+        db.admit(&key("legacy-status"), Action::Status, 0, false, false)
+            .unwrap();
+        assert_eq!(
+            db.initial_text_receipt("legacy-status", &task("legacy"), "owner")
+                .unwrap(),
+            None
+        );
+        assert!(!db.begin_initial_text_final("legacy", "owner").unwrap());
+
+        for (event, path) in [
+            ("rolled-back", "old-writer"),
+            ("progress-only", "no-final"),
+            ("long-notice", "notify"),
+            ("long-passive", "late-passive"),
+            ("stop-closed", "stopped"),
+            ("unsent", "unsent"),
+        ] {
+            assert!(matches!(
+                db.admit(
+                    &key(event),
+                    Action::Submit,
+                    db.fence("owner").unwrap(),
+                    false,
+                    false
+                )
+                .unwrap(),
+                Admission::New(_)
+            ));
+            db.save_task(event, &task(event), State::Working).unwrap();
+            if matches!(path, "no-final" | "notify" | "late-passive") {
+                assert!(db.begin_delivery(event, "progress").unwrap());
+                db.set_delivery_status(event, "progress", "confirmed")
+                    .unwrap();
+            }
+            if path == "stopped" {
+                assert!(db.begin_running_indicator(event, &task(event)).unwrap());
+                db.set_delivery_status(event, "stream_open", "confirmed")
+                    .unwrap();
+                db.admit(&key("stop"), Action::Stop, 0, false, false)
+                    .unwrap();
+            }
+            db.save_task(event, &task(event), State::Completed).unwrap();
+            match path {
+                "old-writer" => {
+                    // Old code can see the task and send normally using the original SQL;
+                    // it cannot retroactively claim the proved text final of a newer writer.
+                    assert_eq!(
+                        db.conn()
+                            .unwrap()
+                            .execute(
+                                "INSERT INTO bot_delivery(event,phase,status)
+                                 SELECT event,'final','confirmed' FROM bot_inbox WHERE event=?1
+                                 ON CONFLICT(event,phase) DO NOTHING",
+                                [event],
+                            )
+                            .unwrap(),
+                        1
+                    );
+                }
+                "notify" => {
+                    assert!(
+                        db.begin_notification(&key(event), &task(event), true)
+                            .unwrap()
+                    );
+                    db.set_delivery_status(event, "final", "confirmed").unwrap();
+                }
+                "late-passive" => {
+                    assert!(db.begin_initial_text_final(event, "owner").unwrap());
+                    db.set_delivery_status(event, "final", "confirmed").unwrap();
+                }
+                "stopped" => {
+                    assert!(!db.begin_initial_text_final(event, "owner").unwrap());
+                    assert!(db.begin_stopped_close(event).unwrap());
+                    db.set_delivery_status(event, "stop_close", "confirmed")
+                        .unwrap();
+                }
+                "unsent" => {
+                    assert!(db.begin_initial_text_final(event, "owner").unwrap());
+                    db.set_delivery_status(event, "final", "not_sent").unwrap();
+                }
+                _ => {}
+            }
+            let query = format!("{event}-status");
+            db.admit(&key(&query), Action::Status, 0, false, false)
+                .unwrap();
+            assert_eq!(
+                db.initial_text_receipt(&query, &task(event), "owner")
+                    .unwrap(),
+                None
+            );
+        }
     }
 
     #[test]

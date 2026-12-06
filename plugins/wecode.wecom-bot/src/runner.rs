@@ -842,7 +842,14 @@ async fn settle(
     if !target.is_current() {
         return None;
     }
-    if !bridge.begin_delivery(&reply).ok()? {
+    let ordinary_text_final = media_sha.is_none() && reply.is_ordinary_final_submission();
+    let claim = if ordinary_text_final && inbound.group.is_none() && reply.state == State::Completed
+    {
+        bridge.begin_initial_text_delivery(&reply)
+    } else {
+        bridge.begin_delivery(&reply)
+    };
+    if !claim.ok()? {
         // A durable Stop can beat the host's success. Close the *original*
         // visible bubble without publishing that suppressed result or claiming
         // that any completed external operation was undone.
@@ -875,7 +882,7 @@ async fn settle(
     };
     let delivery = target.stream(&id, &text, true).await;
     let confirmed = delivery.is_ok();
-    if media_sha.is_none() && reply.is_ordinary_final_submission() {
+    if ordinary_text_final {
         // Keep a matching explicit refusal distinct from an unconfirmed write.
         let _ = bridge.finish_wire_delivery(&reply, "final", delivery);
     } else {
