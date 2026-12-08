@@ -51,3 +51,27 @@ python3 tests/test_managed.py --wecode-app /path/to/wecode-app --package PACKAGE
 本声明仅提供 [Magpie 官方文档](https://usemagpie.ai/docs/integrate)中的单个默认回环目标：`http://127.0.0.1:3425/v1`、OpenAI Chat、不需要网关键。确认连接前，宿主按声明对同源 `/api/hello` 发有界、无凭据的 GET，仅在响应身份 `name` 为 `magpie` 时将其作为候选。发现只确认自报的本机服务身份，不证明实际账户、模型目录或授权；用户明确选择后方可连接并走既有目录同步。服务没运行、身份不符或探测失败时，不扫描其他端口、不跟随重定向，不启动插件尝试更多地址。自定义端口及远程服务通过已有连接入口配置；不读取 Magpie 私有配置、钥匙串或上游凭据。
 
 `tests/test_package.py` 校验实际包和 ZIP 含声明、精确内容以及原 API 1 黑盒回归。宿主应另测正向探测、错误身份、重定向、中断、迟到候选与连接授权，不用包内容检查冒充完整连接验收。
+
+## 未发行同进程目录候选（macOS arm64）
+
+现行官方目录和 0.1.2 归档不变。0.2.0 候选只迁移作者的目录，
+不把 Magpie 模型推理、宿主认证或传统协议改成交给插件。用已经实际支持
+`tool.trusted-native-invoke.v1` 和 `model-provider.native-local-discovery.v1`
+的正常 WeCode 安装套件构建；不借宿主私有源码：
+
+```sh
+python3 -B scripts/pack.py --native-sdk "$INSTALLED_WE_CODE/plugin-kit" --out "$NEW_OUTPUT"
+```
+
+在私有暂存中直接编译原 `src/catalog.rs`，只有公开同步 ABI 的薄入口。
+同一份 Cargo.lock 是唯一 registry 锁；新增的两个本地包条目仅供暂存，缺少
+匹配的公开无依赖 Rust 套件或锁不匹配就拒绝，不更新老锁。原地构建、
+Linux 旧进程检查与旧包的选项保持原入口。候选发布根仅含
+`plugin.json`、`tool.dylib`、原 `provider-discovery.json` 及归档可收的
+`LICENSE.txt`（编译依赖第三方许可与告知），不附作者源码或套件。
+
+目录调用期间在原宿主线程合作观察关闭与期限；取消时退出当前只读网络
+等待，不发布猜测目录。原 ABI 未变，无独立作者进程。正式安装先走宿主受管
+登记和选择；具体连接的用户确认、完全可信原生封存授权仍分别属于宿主，
+未批准的远端资料不会被作者自行获取。普通目录读取、核实 ID 以及模型
+调用都沿原合同。候选未上传或登记到公开清单，也不宣称已支持其它平台。

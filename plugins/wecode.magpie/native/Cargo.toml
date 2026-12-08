@@ -1,0 +1,15 @@
+[package]
+name = "wecode-magpie-native"
+version = "0.2.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+reqwest = { version = "0.12.28", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
+wecode-native-invoke-contract = { path = "native-invoke-contract" }
