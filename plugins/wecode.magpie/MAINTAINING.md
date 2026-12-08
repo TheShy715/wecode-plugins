@@ -54,7 +54,7 @@ python3 tests/test_managed.py --wecode-app /path/to/wecode-app --package PACKAGE
 
 ## 未发行同进程目录候选（macOS arm64）
 
-现行官方目录和 0.1.2 归档不变。0.2.0 候选只迁移作者的目录，
+现行官方目录和 0.1.2 归档不变。0.2.0 候选构建另需 Python 3.11 或更新版本，只迁移作者的目录，
 不把 Magpie 模型推理、宿主认证或传统协议改成交给插件。用已经实际支持
 `tool.trusted-native-invoke.v1` 和 `model-provider.native-local-discovery.v1`
 的正常 WeCode 安装套件构建；不借宿主私有源码：

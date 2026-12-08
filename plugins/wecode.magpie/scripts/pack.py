@@ -12,7 +12,6 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-from native_candidate import SDK, SDK_DIR, stage_source
 from notices import render
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -70,6 +69,8 @@ def stage(out, native_sdk=None):
 
     if triple != "aarch64-apple-darwin":
         raise SystemExit("the public trusted native invocation host supports this candidate only on macOS arm64")
+    from native_candidate import SDK, SDK_DIR, stage_source
+
     with tempfile.TemporaryDirectory(prefix="magpie-native-source-") as temp:
         crate, own, version = stage_source(ROOT, native_sdk, Path(temp))
         binary = artifact(crate, triple, own.replace("-", "_"), native=True)
