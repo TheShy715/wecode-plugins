@@ -2,7 +2,7 @@
 
 让专门获准的企微成员把任务交给你指定的本机 WeCode 实例，并在原私聊或指定群聊中查看结果、查询状态或停止任务。机器人不运行另一套 Agent，也不需要公网回调服务器。
 
-**0.1.12 是本地开发候选，不是公开发行版。** 没有在官方目录登记下载包；目前不能用 `wecode plugins install wecom-bot` 从网上安装。普通用户端的商业账号、群可见性及实际送达仍需使用专用测试 Bot 验收。本插件不读取现有企微客户端的登录态。
+**0.1.13 是本地开发候选，不是公开发行版。** 没有在官方目录登记下载包；目前不能用 `wecode plugins install wecom-bot` 从网上安装。普通用户端的商业账号、群可见性及实际送达仍需使用专用测试 Bot 验收。本插件不读取现有企微客户端的登录态。
 
 ## 从 WeCode 连接并使用
 
@@ -35,7 +35,7 @@
    ```sh
    "$APP" plugin-packages install "$STORE" "$PACKAGE"
    "$APP" plugin-packages verify "$STORE"
-   wecode plugins enable wecode.wecom-bot@0.1.12 --profile "$PROFILE"
+   wecode plugins enable wecode.wecom-bot@0.1.13 --profile "$PROFILE"
    ```
 
    对于**没有受管库的新实例**，先按宿主的[公开作者上手指南](https://github.com/TheShy715/wecode/blob/main/docs/plugins/README.md)用 `plugin-packages init-managed` 建立新库，并将独立 profile 绑定该库、实例库和实例名。不要照抄示例的修订号 0 覆盖已有实例。平台要求受管私有目录可保护凭据；当前安全存储实现是 Unix 私有目录，不能把一个可构建的 Windows 包当成已可用于保存真实 Secret 的版本。
