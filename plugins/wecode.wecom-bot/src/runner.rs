@@ -16,7 +16,7 @@ use std::{
     future::Future,
     io,
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::{
     task::JoinSet,
@@ -215,6 +215,7 @@ pub(crate) async fn run_locked(
                             let Some(writer) = CallbackWriter::claim(&active_replies, &input.msgid) else { continue };
                             match kind {
                                 CallbackKind::Text => {
+                                    let received = (SystemTime::now(), Instant::now());
                                     let action = Action::parse(&input.text);
                                     let is_control = action != Action::Submit;
                                     let worker = if is_control && control.len() < 4 {
@@ -230,7 +231,7 @@ pub(crate) async fn run_locked(
                                             let export = (action == Action::Export && input.group.is_none()
                                                 && allowed.group.is_none() && allowed.binding.is_some())
                                                 .then(|| (state.clone(), allowed.clone()));
-                                            let job = handle(bridge.clone(), input, target, ticket, export);
+                                            let job = handle(bridge.clone(), input, target, ticket, export, received);
                                             worker.spawn(async move { let _writer = writer; job.await });
                                         }
                                     } else if refusals.len() < 4 {
@@ -539,6 +540,7 @@ async fn handle(
     target: ReplyTarget,
     ticket: Prepared,
     export: Option<(StateDir, Scope)>,
+    received: (SystemTime, Instant),
 ) -> Option<Pending> {
     let reply = bridge
         .handle_prepared_live(&inbound, ticket, || target.is_current())
@@ -556,7 +558,12 @@ async fn handle(
         ordinary_file_export(&bridge, &target, &reply, bytes, authorized).await;
         return None;
     }
-    settle(bridge, inbound, target, reply, None, None).await
+    let timing = (!reply.replay && reply.is_ordinary_submission()).then(|| Timing {
+        received,
+        host_observed: Instant::now(),
+        polls: 0,
+    });
+    settle(bridge, inbound, target, reply, None, None, timing).await
 }
 
 /// The control receipt tracks the original media message, never the text
@@ -661,7 +668,16 @@ async fn handle_png(
         }
         Err(_) => return None,
     };
-    settle(bridge, inbound, target, reply, Some(("png", *digest)), None).await
+    settle(
+        bridge,
+        inbound,
+        target,
+        reply,
+        Some(("png", *digest)),
+        None,
+        None,
+    )
+    .await
 }
 
 struct FileAccess {
@@ -745,7 +761,37 @@ async fn handle_file(
         digest: original.1,
         still_approved: Box::new(move || approved(true)),
     };
-    settle(bridge, inbound, target, reply, Some(original), Some(notice)).await
+    settle(
+        bridge,
+        inbound,
+        target,
+        reply,
+        Some(original),
+        Some(notice),
+        None,
+    )
+    .await
+}
+
+struct Timing {
+    received: (SystemTime, Instant),
+    host_observed: Instant,
+    polls: u32,
+}
+
+impl Timing {
+    fn receipt(&self, started: Instant) -> String {
+        let (wall, origin) = self.received;
+        let ended = Instant::now();
+        serde_json::json!({
+            "received_unix_ms": wall.duration_since(UNIX_EPOCH).ok().map(|d| d.as_millis() as u64),
+            "host_observed_ms": (self.host_observed - origin).as_millis() as u64,
+            "wire_started_ms": (started - origin).as_millis() as u64,
+            "wire_elapsed_ms": (ended - started).as_millis() as u64,
+            "polls": self.polls,
+        })
+        .to_string()
+    }
 }
 
 async fn settle(
@@ -755,6 +801,7 @@ async fn settle(
     mut reply: Reply,
     media_sha: Option<(&'static str, [u8; 32])>,
     file_notice: Option<FileNotice>,
+    mut timing: Option<Timing>,
 ) -> Option<Pending> {
     // A redelivery is a read of the original task, not a second reply target.
     // In particular it must not close an active stream on a different req_id.
@@ -780,21 +827,33 @@ async fn settle(
         if !target.is_current() {
             return None;
         }
+        if let Some(t) = &mut timing {
+            t.polls += 1;
+        }
         if let Ok(Ok(current)) = tokio::time::timeout(Duration::from_millis(120), observe()).await
             && current.task == admitted.task
             && current.event == admitted.event
         {
             reply = current;
+            if let Some(t) = &mut timing {
+                t.host_observed = Instant::now();
+            }
         }
         if reply.state == State::Working && bridge.begin_running_indicator(&admitted).ok()? {
             // Serial ACKs on the callback req_id. A rejected indicator cannot consume
             // the final result or cause a retry; an uncertain socket cannot be reused.
+            let started = Instant::now();
             let delivery = target.stream(&id, crate::bridge::PROCESSING, false).await;
             if delivery.is_ok() {
                 phases = Some((0, WorkPhase::Working));
             }
             bridge
-                .finish_wire_delivery(&admitted, "stream_open", delivery)
+                .finish_timed_wire_delivery(
+                    &admitted,
+                    "stream_open",
+                    delivery,
+                    timing.as_ref().map(|t| t.receipt(started)).as_deref(),
+                )
                 .ok()?;
         }
     }
@@ -805,11 +864,17 @@ async fn settle(
             return None;
         }
         delay = (delay * 2).min(Duration::from_secs(2));
+        if let Some(t) = &mut timing {
+            t.polls += 1;
+        }
         if let Ok(observed) = observe().await {
             if observed.task != admitted.task || observed.event != admitted.event {
                 break;
             }
             reply = observed;
+            if let Some(t) = &mut timing {
+                t.host_observed = Instant::now();
+            }
             // Real stage transitions only, on the original bubble. Budgeted
             // independently of polls: repeated reads and ACK loss never retry.
             // Reserve one transition for a genuine human wait even if ordinary
@@ -829,10 +894,16 @@ async fn settle(
                     .begin_phase_update(&reply, STEPS[index], STEPS[index + 1])
                     .ok()?
             {
+                let started = Instant::now();
                 let delivery = target.stream(&id, next.label(), false).await;
                 phases = delivery.is_ok().then_some((index + 1, next));
                 bridge
-                    .finish_wire_delivery(&reply, STEPS[index + 1], delivery)
+                    .finish_timed_wire_delivery(
+                        &reply,
+                        STEPS[index + 1],
+                        delivery,
+                        timing.as_ref().map(|t| t.receipt(started)).as_deref(),
+                    )
                     .ok()?;
             }
         } else {
@@ -880,11 +951,17 @@ async fn settle(
     } else {
         visible_answer(&reply.text)
     };
+    let started = Instant::now();
     let delivery = target.stream(&id, &text, true).await;
     let confirmed = delivery.is_ok();
     if ordinary_text_final {
         // Keep a matching explicit refusal distinct from an unconfirmed write.
-        let _ = bridge.finish_wire_delivery(&reply, "final", delivery);
+        let _ = bridge.finish_timed_wire_delivery(
+            &reply,
+            "final",
+            delivery,
+            timing.as_ref().map(|t| t.receipt(started)).as_deref(),
+        );
     } else {
         let _ = bridge.finish_delivery(&reply, confirmed);
     }

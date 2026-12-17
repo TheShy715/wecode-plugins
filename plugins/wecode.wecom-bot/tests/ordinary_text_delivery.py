@@ -261,10 +261,20 @@ async def exercise(root, opts):
             records, result_sha = owned_facts(base, session, ANSWER[arm])
             event, original_task, state, stop, delivery = author_rows(db)[-1]
             assert event and original_task and state == "completed" and stop == 0
+            with sqlite3.connect(f"file:{db}?mode=ro", uri=True) as con:
+                (timing_json,), = con.execute(
+                    "SELECT timing FROM bot_delivery WHERE event=? AND phase='final'", (event,))
+            timing = json.loads(timing_json)
+            assert timing.keys() == {"received_unix_ms", "host_observed_ms",
+                                     "wire_started_ms", "wire_elapsed_ms", "polls"}
+            assert all(type(value) is int and value >= 0 for value in timing.values())
+            assert timing["received_unix_ms"] > 0
+            assert timing["host_observed_ms"] <= timing["wire_started_ms"]
             results[arm] = {"wire_final_frames": 1, "wire_utf8_bytes": len(ANSWER[arm].encode()),
                             "wire_sha256": hashlib.sha256(ANSWER[arm].encode()).hexdigest(),
                             "peer_ack_code": peer.terminal_ack[arm], "terminal_task": state,
                             "delivery_receipt": delivery, "new_generation": peer.auths - sockets,
+                            "timing": timing,
                             "original_record_count_at_read": len(records),
                             "original_model_result_sha256": result_sha}
             if opts.original_delivery_status:

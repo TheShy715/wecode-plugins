@@ -14,6 +14,12 @@
 
 在线机器人会让自动启动的 WeCode 后台保持运行。正常退出 TUI 后仍能收消息，不需要另开终端执行 `wecode serve`。要停某个机器人，在原面板打开它的详情并按「停止」；最后一个机器人停止且没有会话窗口和待处理任务时，自动启动的后台会退出。[正常退出与最后一项停止的实装验证](validation/native-panel-macos.json)。只有想显式常驻宿主时，才另外运行 `wecode serve --profile "$PROFILE"`。
 
+## 排查普通文字回复耗时
+
+机器人私有工作目录的 `events.sqlite` 中，`bot_delivery.timing` 随原投递回执保存。用同票的 `bot_inbox.task` 关联 WeCode 原任务。`received_unix_ms` 是收到企微回调的时间；`host_observed_ms` 和 `wire_started_ms` 是从收件起算、分别到读到宿主状态和发出企微回包的毫秒数；`wire_elapsed_ms` 是发出后等到企微确认、拒绝或超时的耗时；`polls` 是该票已发起的轮询次数。结合原有 `status` 读确认结果，不把超时算作送达。
+
+记录只包含时间和次数，不记录正文，不在每次轮询时落盘。它不代表首字曾发到企微，也不代表用户已读。旧回执、控制消息及附件不回填。
+
 ## 安装本地候选
 
 1. 在 WeCode 源码根目录用 `cargo dev-install` 安装满足 [`package/plugin.json`](package/plugin.json) 中 `host_requires` 的宿主。0.1.11 新增 `channel.operator-delivery.v1` 要求，不能安装于仍不支持该合同的旧宿主；无需因此替换仍在使用的 0.1.10。准备独立的本机测试实例和工作区，配置获准使用的模型；不要拿日常实例的插件选择、对话、记忆或账号做测试。

@@ -967,6 +967,15 @@ impl Bridge {
         step: &str,
         delivery: Result<(), crate::wire::SendError>,
     ) -> Result<(), BridgeError> {
+        self.finish_timed_wire_delivery(r, step, delivery, None)
+    }
+    pub(crate) fn finish_timed_wire_delivery(
+        &self,
+        r: &Reply,
+        step: &str,
+        delivery: Result<(), crate::wire::SendError>,
+        timing: Option<&str>,
+    ) -> Result<(), BridgeError> {
         use crate::wire::SendError::*;
         let status = match delivery {
             Ok(()) => "confirmed",
@@ -974,7 +983,8 @@ impl Bridge {
             Err(Unknown) => "unknown",
             Err(Invalid | Busy | Offline | Stale) => "not_sent",
         };
-        self.db.set_delivery_status(&r.event, step, status)
+        self.db
+            .set_timed_delivery_status(&r.event, step, status, timing)
     }
     pub(crate) fn has_running_indicator(&self, r: &Reply) -> Result<bool, BridgeError> {
         self.db.has_running_indicator(&r.event)
@@ -1075,17 +1085,21 @@ impl Reply {
     pub(crate) fn is_running_submission(&self) -> bool {
         self.kind == Action::Submit && self.state == State::Working && self.task.is_some()
     }
-    /// UTF-8 reading copy of verified A2A text artifacts only; never claim a generated local file.
-    pub fn export_bytes(&self) -> Option<&[u8]> {
-        self.exportable.then_some(self.text.as_bytes())
-    }
-    pub(super) fn is_ordinary_final_submission(&self) -> bool {
-        self.phase() == "final"
+    pub(crate) fn is_ordinary_submission(&self) -> bool {
+        self.kind == Action::Submit
             && self
                 .task
                 .as_deref()
                 .and_then(ordinary_task_reference)
                 .is_some()
+    }
+
+    /// UTF-8 reading copy of verified A2A text artifacts only; never claim a generated local file.
+    pub fn export_bytes(&self) -> Option<&[u8]> {
+        self.exportable.then_some(self.text.as_bytes())
+    }
+    pub(super) fn is_ordinary_final_submission(&self) -> bool {
+        self.phase() == "final" && self.is_ordinary_submission()
     }
 
     fn phase(&self) -> &'static str {

@@ -125,6 +125,7 @@ impl Ledger {
                 ("bot_inbox","resume_applied","ALTER TABLE bot_inbox ADD COLUMN resume_applied INTEGER NOT NULL DEFAULT 0"),
                 // Old final rows can be media or proactive notifications. Never infer or backfill.
                 ("bot_delivery","reply_origin","ALTER TABLE bot_delivery ADD COLUMN reply_origin TEXT"),
+                ("bot_delivery","timing","ALTER TABLE bot_delivery ADD COLUMN timing TEXT"),
             ] {
                 let exists:bool=t.query_row(
                     "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name=?2)",
@@ -614,9 +615,18 @@ impl Ledger {
         phase: &str,
         status: &'static str,
     ) -> Result<()> {
+        self.set_timed_delivery_status(event, phase, status, None)
+    }
+    pub(crate) fn set_timed_delivery_status(
+        &self,
+        event: &str,
+        phase: &str,
+        status: &'static str,
+        timing: Option<&str>,
+    ) -> Result<()> {
         let count = self.conn()?.execute(
-            "UPDATE bot_delivery SET status=?3 WHERE event=?1 AND phase=?2 AND status='sending'",
-            params![event, phase, status],
+            "UPDATE bot_delivery SET status=?3,timing=?4 WHERE event=?1 AND phase=?2 AND status='sending'",
+            params![event, phase, status, timing],
         )?;
         if count == 1 {
             Ok(())
